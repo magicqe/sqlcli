@@ -562,8 +562,10 @@ func (c *Conn) Compile(ctx context.Context, objType, name string) (*Result, erro
 // schema's procedures, functions, packages and package bodies, types,
 // triggers and Java sources (USER_SOURCE) and views (USER_VIEWS.TEXT, a
 // LONG, searched here line by line). It returns at most limit matching
-// lines as a result: OBJECT_TYPE, OBJECT_NAME, LINE, TEXT.
-func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Result, error) {
+// lines as a result (OBJECT_TYPE, OBJECT_NAME, LINE, TEXT) and every
+// matching object as [object type, name], bodies under their package or
+// type (PACKAGE BODY -> PACKAGE).
+func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Result, [][2]string, error) {
 	start := time.Now()
 	rows, err := c.metaQuery(ctx, `
 		select type, name, to_char(line), text from user_source
@@ -571,11 +573,11 @@ func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Resul
 		   and type in ('PROCEDURE', 'FUNCTION', 'PACKAGE', 'PACKAGE BODY', 'TYPE', 'TYPE BODY', 'TRIGGER', 'JAVA SOURCE')
 		 order by name, type, line`, text)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	views, err := c.metaQuery(ctx, `select view_name, text from user_views order by view_name`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	needle := strings.ToUpper(text)
 	for _, v := range views {
@@ -589,17 +591,22 @@ func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Resul
 	res := &Result{IsQuery: true, Columns: []string{"OBJECT_TYPE", "OBJECT_NAME", "LINE", "TEXT"},
 		Types: []string{"VARCHAR2", "VARCHAR2", "NUMBER", "VARCHAR2"}}
 	objects := map[string]bool{}
+	var objs [][2]string
 	for _, r := range rows {
 		objects[r[0]+"\x00"+r[1]] = true
+		if typ := strings.TrimSuffix(r[0], " BODY"); !objects[typ+"\x01"+r[1]] {
+			objects[typ+"\x01"+r[1]] = true
+			objs = append(objs, [2]string{typ, r[1]})
+		}
 		if len(res.Rows) < limit {
 			line := strings.TrimRight(strings.ReplaceAll(r[3], "\t", "    "), "\r\n ")
 			res.Rows = append(res.Rows, []string{r[0], r[1], r[2], strings.TrimLeft(line, " ")})
 		}
 	}
-	res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q.", len(rows), len(objects), text)
+	res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q.", len(rows), len(objs), text)
 	if len(rows) > limit {
-		res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q; the first %d are shown.", len(rows), len(objects), text, limit)
+		res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q; the first %d are shown.", len(rows), len(objs), text, limit)
 	}
 	res.Duration = time.Since(start)
-	return res, nil
+	return res, objs, nil
 }

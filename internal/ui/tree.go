@@ -77,10 +77,28 @@ type objTree struct {
 	err     string
 	sel     int // index into visible()
 	top     int
-	filter  string         // object name filter ("" = all objects)
-	match   *regexp.Regexp // the compiled filter
-	restore *treeState     // what was open and selected before a reload
+	filter  string          // object name filter ("" = all objects)
+	match   *regexp.Regexp  // the compiled filter
+	restore *treeState      // what was open and selected before a reload
+	code    string          // definition search (F) that filters the tree ("" = none)
+	codeObj map[string]bool // objKey of the objects whose source contains code
 }
+
+// setCodeFilter shows only the objects of a definition search (F): objs
+// are [type, name]; an empty text removes the filter.
+func (t *objTree) setCodeFilter(text string, objs [][2]string) {
+	t.code, t.codeObj = text, nil
+	if text != "" {
+		t.codeObj = map[string]bool{}
+		for _, o := range objs {
+			t.codeObj[objKey(o[0], o[1])] = true
+		}
+	}
+	t.setFilter(t.filter) // opens the groups with matches, selects the first one
+}
+
+// filtered reports whether a filter (name or definition search) is on.
+func (t *objTree) filtered() bool { return t.match != nil || t.codeObj != nil }
 
 // treeState is what a reload keeps: the open groups and objects and the
 // selected node.
@@ -126,6 +144,8 @@ func (t *objTree) setFilter(f string) {
 		pat := regexp.QuoteMeta(f)
 		pat = strings.NewReplacer(`\*`, ".*", "%", ".*").Replace(pat)
 		t.match = regexp.MustCompile("(?i)" + pat)
+	}
+	if t.filtered() {
 		for _, g := range t.groups {
 			g.open = t.count(g) > 0
 		}
@@ -154,7 +174,13 @@ func (t *objTree) selectNode(n *treeNode) {
 
 // shows reports whether an object passes the filter.
 func (t *objTree) shows(n *treeNode) bool {
-	return t.match == nil || n.name == "" || t.match.MatchString(n.name)
+	if n.name == "" {
+		return true
+	}
+	if t.codeObj != nil && !t.codeObj[objKey(n.objType, n.name)] {
+		return false
+	}
+	return t.match == nil || t.match.MatchString(n.name)
 }
 
 // count is the number of a group's objects that pass the filter.
@@ -175,7 +201,7 @@ func (t *objTree) visible() ([]*treeNode, []int) {
 	var walk func(ns []*treeNode, d int)
 	walk = func(ns []*treeNode, d int) {
 		for _, n := range ns {
-			if d == 0 && t.match != nil && t.count(n) == 0 || d == 1 && !t.shows(n) {
+			if d == 0 && t.filtered() && t.count(n) == 0 || d == 1 && !t.shows(n) {
 				continue // filtered out (a group with no matching objects, or an object)
 			}
 			nodes = append(nodes, n)
@@ -238,6 +264,7 @@ func (m *Model) loadTree(reload bool) tea.Cmd {
 		t = &objTree{}
 		if old != nil {
 			t.sel, t.top, t.filter, t.match = old.sel, old.top, old.filter, old.match
+			t.code, t.codeObj = old.code, old.codeObj
 			t.groups = old.groups // shown until the new objects arrive
 			t.restore = old.restore
 			if old.groups != nil {
@@ -293,7 +320,7 @@ func (m *Model) treeObjectsLoaded(msg treeObjectsMsg) tea.Cmd {
 		for _, o := range objs {
 			gn.children = append(gn.children, &treeNode{label: o.Name, objType: o.Type, name: o.Name, parent: gn, invalid: !o.Valid})
 		}
-		if t.match != nil {
+		if t.filtered() {
 			gn.open = t.count(gn) > 0
 		}
 		t.groups = append(t.groups, gn)
@@ -485,12 +512,13 @@ func (m *Model) updateTree(key string) tea.Cmd {
 	case "/", "f":
 		m.askTreeFilter()
 		return nil
-	case "x": // remove the filter
-		if t.filter == "" {
-			m.setStatus("No object filter set (/ sets one)", false)
+	case "x": // remove the filters (name and definition search)
+		if t.filter == "" && t.code == "" {
+			m.setStatus("No object filter set (/ filters by name, F by definition text)", false)
 			break
 		}
 		sel := n
+		t.code, t.codeObj = "", nil
 		t.setFilter("")
 		t.selectNode(sel)
 		m.setStatus("Object filter removed", false)
@@ -609,7 +637,7 @@ func (m *Model) treeView(w, h int) string {
 	nodes, depth := t.visible()
 	vis := max(h-2, 1)
 	filterLine := ""
-	if t.filter != "" || m.mode == modePrompt && m.prompt.onChange != nil {
+	if t.filter != "" || t.code != "" || m.mode == modePrompt && m.prompt.onChange != nil {
 		vis = max(vis-1, 1) // the last line shows the filter
 		n := 0
 		for _, g := range t.groups {
@@ -619,7 +647,14 @@ func (m *Model) treeView(w, h int) string {
 		if n == 1 {
 			word = "match"
 		}
-		filterLine = ansi.Truncate(treeGroupStyle.Render("/ ")+t.filter+treeDimStyle.Render(fmt.Sprintf("  %d %s", n, word)), w-2, "…")
+		var parts []string
+		if t.filter != "" || t.code == "" {
+			parts = append(parts, treeGroupStyle.Render("/ ")+t.filter)
+		}
+		if t.code != "" {
+			parts = append(parts, treeGroupStyle.Render("F ")+strconv.Quote(t.code))
+		}
+		filterLine = ansi.Truncate(strings.Join(parts, "  ")+treeDimStyle.Render(fmt.Sprintf("  %d %s", n, word)), w-2, "…")
 	}
 	if len(nodes) == 0 {
 		return box(title, strings.Repeat("\n", vis-1)+hintText.Render("no match")+"\n"+filterLine, w, h, focused)
@@ -650,7 +685,7 @@ func (m *Model) treeView(w, h int) string {
 			label += " ✗"
 		}
 		extra := n.extra
-		if n.parent == nil && t.match != nil { // a group: matching / all objects
+		if n.parent == nil && t.filtered() { // a group: matching / all objects
 			extra = fmt.Sprintf("%d/%d", t.count(n), len(n.children))
 		}
 		plain := strings.Repeat("  ", depth[i]) + mark + label
@@ -908,9 +943,11 @@ func (m *Model) compileObject(obj *treeNode) tea.Cmd {
 // ---- F: search in definitions ----
 
 type sourceSearchMsg struct {
-	tab int
-	res *db.Result
-	err error
+	tab  int
+	text string
+	res  *db.Result
+	objs [][2]string // the matching objects: [type, name]
+	err  error
 }
 
 // maxSourceMatches is how many matching lines a search shows.
@@ -940,8 +977,8 @@ func (m *Model) askSearchSource() {
 		m.runStart = time.Now()
 		m.setStatus(fmt.Sprintf("Searching definitions for %q...", text), false)
 		return tea.Batch(tick(), func() tea.Msg {
-			res, err := conn.SearchSource(context.Background(), text, maxSourceMatches)
-			return sourceSearchMsg{tab: id, res: res, err: err}
+			res, objs, err := conn.SearchSource(context.Background(), text, maxSourceMatches)
+			return sourceSearchMsg{tab: id, text: text, res: res, objs: objs, err: err}
 		})
 	})
 }
@@ -954,6 +991,9 @@ func (m *Model) sourceSearchDone(msg sourceSearchMsg) {
 	}
 	m.res.set(msg.res, []string{msg.res.Message}, nil, "")
 	m.res.source = true
+	if t := m.tree(); t != nil && len(msg.objs) > 0 { // the tree shows the matching objects only
+		t.setCodeFilter(msg.text, msg.objs)
+	}
 	if !m.showResults {
 		m.showResults = true
 		m.layout()

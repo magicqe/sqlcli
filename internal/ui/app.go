@@ -2609,7 +2609,8 @@ const helpText = `
                                       / or f filter by name (* = any text) · x remove filter · C collapse all
                                       c compile the object (ALTER ... COMPILE; errors in the results)
                                       F find text in the source of procedures, packages, triggers, Java, views;
-                                        Enter on a match opens the object at that line in a new tab
+                                        the tree shows only the matching objects; Enter on a match opens
+                                        the object at that line in a new tab; x removes the filters
                                       Ctrl-D DDL in a new tab (package: spec and body)
  TABS (each tab has its own editor, results and Oracle session)
  ^K O        new tab on the same connection      ^K N / ^K P   next / previous tab

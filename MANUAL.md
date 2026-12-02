@@ -309,8 +309,8 @@ connection, and is loaded again after `CREATE`, `DROP`, `ALTER` or `RENAME`
 | s | open a **new SQL tab** with `select * from` the table, view or synonym and run it at once |
 | e | open a **new SQL tab** to edit the table's rows: `select rowid, col1, col2, … from table`, run at once; the result can be edited with u, i and d |
 | / or f | **filter** the objects by name (see below) |
-| F (Shift-f) | **find text in definitions**: asks for a text and searches the source of procedures, functions, packages and package bodies, types, triggers, Java sources and views (case-insensitive). The matching lines show in the results grid — `OBJECT_TYPE`, `OBJECT_NAME`, `LINE`, `TEXT` — and the status line says how many lines in how many objects contain it (at most 5000 lines are shown). **Enter**, Ctrl-D or a double click on a match opens the object's source (DDL) in a new tab with the cursor on that line and the searched word |
-| x | remove the filter (the selected object stays selected) |
+| F (Shift-f) | **find text in definitions**: asks for a text and searches the source of procedures, functions, packages and package bodies, types, triggers, Java sources and views (case-insensitive). The matching lines show in the results grid — `OBJECT_TYPE`, `OBJECT_NAME`, `LINE`, `TEXT` — and the status line says how many lines in how many objects contain it (at most 5000 lines are shown). **Enter**, Ctrl-D or a double click on a match opens the object's source (DDL) in a new tab with the cursor on that line and the searched word. The **tree is filtered** too: it shows only the objects whose source contains the text (`F "text"` on its last line; together with a name filter if one is set); **x** removes it |
+| x | remove the filters — the name filter and the F search (the selected object stays selected) |
 | C (Shift-c) | collapse the whole tree (groups and objects); the selection moves to its group |
 | r | reload the tree |
 | Ctrl-D | open the object's **DDL** in a new SQL tab (see below) |

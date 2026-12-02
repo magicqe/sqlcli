@@ -402,3 +402,36 @@ func TestDDLLine(t *testing.T) {
 		}
 	}
 }
+
+func TestTreeCodeFilter(t *testing.T) {
+	m := treeModel(t) // EMP, DEPT, Mixed (tables), TESTPKG (package), EMP_SEQ (sequence)
+	m.focus = focusTree
+	res := &db.Result{IsQuery: true, Columns: []string{"OBJECT_TYPE", "OBJECT_NAME", "LINE", "TEXT"},
+		Rows: [][]string{{"PACKAGE BODY", "TESTPKG", "3", "x"}}, Message: "1 line(s) in 1 object(s)"}
+	m.Update(sourceSearchMsg{tab: m.id, text: "needle", res: res, objs: [][2]string{{"PACKAGE", "TESTPKG"}}})
+	m.focus = focusTree
+	s := screen(m)
+	for _, want := range []string{"▾ Packages  1/1", "TESTPKG", `F "needle"  1 match`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "EMP") || strings.Contains(s, "Tables") {
+		t.Fatalf("other objects should be hidden:\n%s", s)
+	}
+	// with a name filter both apply
+	m.tree().setFilter("zzz")
+	if s := screen(m); !strings.Contains(s, "no match") || !strings.Contains(s, `/ zzz  F "needle"  0 matches`) {
+		t.Fatalf("both filters:\n%s", s)
+	}
+	// x removes both
+	press(m, key('x'))
+	if s := screen(m); m.tree().code != "" || !strings.Contains(s, "Tables  3") || strings.Contains(s, "needle") {
+		t.Fatalf("after x:\n%s", s)
+	}
+	// a search without matches leaves the tree as it is
+	m.Update(sourceSearchMsg{tab: m.id, text: "none", res: &db.Result{IsQuery: true, Columns: res.Columns}})
+	if m.tree().code != "" {
+		t.Fatal("no matches: no tree filter")
+	}
+}

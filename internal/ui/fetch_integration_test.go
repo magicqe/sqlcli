@@ -1006,6 +1006,20 @@ func TestUISearchSource(t *testing.T) {
 	if !strings.Contains(m.status, "2 line(s) in 2 object(s)") {
 		t.Fatalf("status %q", m.status)
 	}
+	// the tree shows only the package and the view
+	if tr := m.tree(); tr.code != "SQLCLI_NEEDLE" && tr.code != "SQLCLINEEDLE" || !tr.codeObj[objKey("PACKAGE", "SQLCLI_TEST_SRC")] || !tr.codeObj[objKey("VIEW", "SQLCLI_TEST_SRCV")] || len(tr.codeObj) != 2 {
+		t.Fatalf("tree filter: %q %v", tr.code, tr.codeObj)
+	}
+	nodes, _ := m.tree().visible()
+	objs := 0
+	for _, n := range nodes {
+		if n.name != "" {
+			objs++
+		}
+	}
+	if objs != 2 {
+		t.Fatalf("visible objects: %d", objs)
+	}
 	// nothing found
 	m.focus = focusTree
 	press(m, key('F'))
