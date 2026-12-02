@@ -952,3 +952,16 @@ func TestUITreeCompile(t *testing.T) {
 		t.Fatalf("table: %q", m.status)
 	}
 }
+
+func TestUIPastedWhereValueMatches(t *testing.T) {
+	m := newTestModel(t, false)
+	m.ed.SetText("select count(*) from (select 'Kova S' name from dual) where name = ''")
+	m.ed.SetCursor(0, len([]rune(m.ed.Text()))-1)
+	m.focus = focusEditor
+	// as pasted from Teams: UTF-16 bytes (a NUL before each letter), a non-breaking space
+	m.Update(tea.PasteMsg{Content: "\x00K\x00o\x00v\x00a\u00a0\x00S"})
+	press(m, key(tea.KeyF5))
+	if m.res.err != "" || m.res.res == nil || m.res.res.Rows[0][0] != "1" {
+		t.Fatalf("the pasted value should match: %q err %q", m.ed.Text(), m.res.err)
+	}
+}

@@ -970,6 +970,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.dragEnd()
 
 	case tea.PasteMsg:
+		content, removed := cleanInput(msg.Content)
+		if removed > 0 {
+			m.setStatus(cleanNote(removed), false)
+		}
+		msg.Content = content
 		switch m.mode {
 		case modePrompt:
 			r := []rune(strings.ReplaceAll(msg.Content, "\n", " "))
@@ -1124,6 +1129,16 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	key, text := msg.String(), msg.Text
+	if text != "" { // a paste can also arrive as typed keys (Windows Terminal)
+		clean, removed := cleanInput(text)
+		if removed > 0 {
+			m.setStatus(cleanNote(removed), false)
+			if clean == "" {
+				return nil // only invisible characters: nothing to type
+			}
+			text = clean
+		}
+	}
 	if debugKeys {
 		defer func() { m.status = fmt.Sprintf("key: %q  %s", key, m.status) }()
 	}

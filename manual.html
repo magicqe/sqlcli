@@ -435,6 +435,7 @@ sqlcli -s "daily reports"   <span class="c"># start with a saved session (all it
     <section id="editor">
       <h2><span class="n">06</span>The SQL editor</h2>
       <p>The editor uses the keybindings of JOE (Joe's Own Editor). Arrow keys, Home, End, PgUp, PgDn, Delete and Backspace work as usual. Typed text is inserted at the cursor, and a paste from the terminal is inserted in one piece.</p>
+      <p><strong>Pasted text is cleaned.</strong> Text copied from Teams, Outlook, Word or web pages can contain characters you can't see but Oracle compares, so <code>where name = '…'</code> with a pasted value would never match: NUL bytes (text in UTF-16 arrives as a 0 byte before every letter), other control characters, zero-width spaces and joiners, byte order marks, soft hyphens and direction marks. sqlcli removes them from everything you paste or type — in the editor, the CLOB text panel and the questions on the bottom line — turns non-breaking spaces into plain spaces and Windows line ends into plain ones, and says in the status line how many characters it removed.</p>
 
       <h3>Moving</h3>
       <div class="tbl"><table>

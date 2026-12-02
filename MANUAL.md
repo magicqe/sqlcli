@@ -343,6 +343,16 @@ The editor uses the keybindings of JOE. Arrow keys, Home, End, PgUp, PgDn,
 Delete and Backspace work as usual. Text you type is inserted at the cursor.
 Pasting from the terminal (bracketed paste) inserts the whole text at once.
 
+**Pasted text is cleaned.** Text copied from Teams, Outlook, Word or web
+pages can contain characters you can't see but Oracle compares, so
+`where name = '…'` with a pasted value would never match: NUL bytes (text
+in UTF-16 arrives as a 0 byte before every letter), other control
+characters, zero-width spaces and joiners, byte order marks, soft hyphens
+and direction marks. sqlcli removes them from everything you paste or type —
+in the editor, the CLOB text panel and the questions on the bottom line —
+turns non-breaking spaces into plain spaces and Windows line ends into plain
+ones, and says in the status line how many characters it removed.
+
 ### Moving
 
 | Key | Action |
