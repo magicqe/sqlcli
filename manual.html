@@ -418,6 +418,7 @@ sqlcli -s "daily reports"   <span class="c"># start with a saved session (all it
           <tr><td><kbd>s</kbd></td><td class="wrap-ok">Open a <strong>new SQL tab</strong> with <code>select * from</code> the table, view or synonym and run it at once</td></tr>
           <tr><td><kbd>e</kbd></td><td class="wrap-ok">Open a <strong>new SQL tab</strong> to edit the table's rows: <code>select rowid, col1, col2, … from table</code>, run at once; the result can be edited with <kbd>u</kbd>, <kbd>i</kbd> and <kbd>d</kbd></td></tr>
           <tr><td><kbd>/</kbd> or <kbd>f</kbd></td><td><strong>Filter</strong> the objects by name (see below)</td></tr>
+          <tr><td><kbd>F</kbd> (Shift-f)</td><td class="wrap-ok"><strong>Find text in definitions</strong>: asks for a text and searches the source of procedures, functions, packages and package bodies, types, triggers, Java sources and views (case-insensitive). The matching lines show in the results grid — <code>OBJECT_TYPE</code>, <code>OBJECT_NAME</code>, <code>LINE</code>, <code>TEXT</code> — and the status line says how many lines in how many objects contain it (at most 5000 lines are shown)</td></tr>
           <tr><td><kbd>x</kbd></td><td>Remove the filter (the selected object stays selected)</td></tr>
           <tr><td><kbd>C</kbd> (Shift-c)</td><td>Collapse the whole tree (groups and objects); the selection moves to its group</td></tr>
           <tr><td><kbd>r</kbd></td><td>Reload the tree</td></tr>

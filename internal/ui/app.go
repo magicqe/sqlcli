@@ -156,11 +156,12 @@ type Model struct {
 	lastClickAt  time.Time         // for double-click on a connection
 	lastClickRow int
 
-	sessList     []history.SessionInfo // F10 session window
-	sessSel      int
-	sessionName  string // last saved or loaded session, offered when saving
-	startSession string // session to load at start (-s)
-	exitMsg      string // shown after the program ends
+	sessList         []history.SessionInfo // F10 session window
+	sessSel          int
+	sessionName      string // last saved or loaded session, offered when saving
+	lastSourceSearch string // last text searched in definitions (tree F)
+	startSession     string // session to load at start (-s)
+	exitMsg          string // shown after the program ends
 
 	histEntries []history.Entry
 	histSel     int
@@ -881,6 +882,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ddlMsg:
 		return m, m.ddlLoaded(msg)
+
+	case sourceSearchMsg:
+		return m, m.onTab(msg.tab, func() tea.Cmd { m.sourceSearchDone(msg); return nil })
 
 	case editColsMsg:
 		if t := m.findTab(msg.tab); t != nil {
@@ -2595,6 +2599,7 @@ const helpText = `
  OBJECT TREE (below the connections)  Enter/→ open · ← close · i insert name · d DESC · s select * (new tab) · e edit rows (new tab) · r reload
                                       / or f filter by name (* = any text) · x remove filter · C collapse all
                                       c compile the object (ALTER ... COMPILE; errors in the results)
+                                      F find text in the source of procedures, packages, triggers, Java, views
                                       Ctrl-D DDL in a new tab (package: spec and body)
  TABS (each tab has its own editor, results and Oracle session)
  ^K O        new tab on the same connection      ^K N / ^K P   next / previous tab
@@ -3975,7 +3980,7 @@ func (m *Model) keyHints() [][2]string {
 		return [][2]string{{"Enter", "connect"}, {"a", "add"}, {"e", "edit"}, {"v", "view"}, {"d", "delete"},
 			{"Tab", "tree"}, {"Esc", "editor"}, {m.keyLabel("connections"), "hide"}, {m.keyLabel("help"), "help"}}
 	case focusTree:
-		return [][2]string{{"Enter", "open"}, {"←", "close"}, {"/", "filter"}, {"x", "no filter"}, {"C", "collapse"}, {"i", "insert name"}, {"d", "desc"}, {"s", "select"}, {"e", "edit rows"},
+		return [][2]string{{"Enter", "open"}, {"←", "close"}, {"/", "filter"}, {"F", "find in code"}, {"x", "no filter"}, {"C", "collapse"}, {"i", "insert name"}, {"d", "desc"}, {"s", "select"}, {"e", "edit rows"},
 			{"^D", "ddl"}, {"c", "compile"}, {"r", "reload"}, {"Tab", "results"}, {"Esc", "editor"}, {m.keyLabel("help"), "help"}}
 	case focusResults:
 		if m.res.showText() {

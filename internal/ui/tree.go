@@ -506,6 +506,9 @@ func (m *Model) updateTree(key string) tea.Cmd {
 		}
 		t.top = 0
 		t.selectNode(group)
+	case "F": // find text in the source of stored code and views
+		m.askSearchSource()
+		return nil
 	case "r":
 		m.setStatus("Reloading the object tree...", false)
 		return m.loadTree(true)
@@ -881,4 +884,62 @@ func (m *Model) compileObject(obj *treeNode) tea.Cmd {
 		return nil
 	}
 	return run()
+}
+
+// ---- F: search in definitions ----
+
+type sourceSearchMsg struct {
+	tab int
+	res *db.Result
+	err error
+}
+
+// maxSourceMatches is how many matching lines a search shows.
+const maxSourceMatches = 5000
+
+// askSearchSource asks for a text and searches the source of the current
+// schema's procedures, functions, packages, types, triggers, Java sources
+// and views; the matching lines show in the results grid.
+func (m *Model) askSearchSource() {
+	switch {
+	case m.conn == nil:
+		m.setStatus("Not connected", true)
+		return
+	case m.running:
+		m.setStatus("Wait for the running statement (Ctrl-C cancels it)", true)
+		return
+	}
+	m.ask("Search in definitions (procedures, functions, packages, triggers, Java, views):", m.lastSourceSearch, false, func(v string) tea.Cmd {
+		text := strings.TrimSpace(v)
+		if text == "" {
+			m.setStatus("Cancelled", false)
+			return nil
+		}
+		m.lastSourceSearch = text
+		conn, id := m.conn, m.id
+		m.running = true
+		m.runStart = time.Now()
+		m.setStatus(fmt.Sprintf("Searching definitions for %q...", text), false)
+		return tea.Batch(tick(), func() tea.Msg {
+			res, err := conn.SearchSource(context.Background(), text, maxSourceMatches)
+			return sourceSearchMsg{tab: id, res: res, err: err}
+		})
+	})
+}
+
+func (m *Model) sourceSearchDone(msg sourceSearchMsg) {
+	m.running = false
+	if msg.err != nil {
+		m.setStatus(db.CleanError(msg.err), true)
+		return
+	}
+	m.res.set(msg.res, []string{msg.res.Message}, nil, "")
+	if !m.showResults {
+		m.showResults = true
+		m.layout()
+	}
+	if !m.inBg && len(msg.res.Rows) > 0 {
+		m.focus = focusResults
+	}
+	m.setStatus(msg.res.Message, len(msg.res.Rows) == 0)
 }

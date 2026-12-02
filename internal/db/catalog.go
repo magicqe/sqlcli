@@ -557,3 +557,49 @@ func (c *Conn) Compile(ctx context.Context, objType, name string) (*Result, erro
 	}
 	return res, nil
 }
+
+// SearchSource finds text (case-insensitive) in the source of the current
+// schema's procedures, functions, packages and package bodies, types,
+// triggers and Java sources (USER_SOURCE) and views (USER_VIEWS.TEXT, a
+// LONG, searched here line by line). It returns at most limit matching
+// lines as a result: OBJECT_TYPE, OBJECT_NAME, LINE, TEXT.
+func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Result, error) {
+	start := time.Now()
+	rows, err := c.metaQuery(ctx, `
+		select type, name, to_char(line), text from user_source
+		 where instr(upper(text), upper(:1)) > 0
+		   and type in ('PROCEDURE', 'FUNCTION', 'PACKAGE', 'PACKAGE BODY', 'TYPE', 'TYPE BODY', 'TRIGGER', 'JAVA SOURCE')
+		 order by name, type, line`, text)
+	if err != nil {
+		return nil, err
+	}
+	views, err := c.metaQuery(ctx, `select view_name, text from user_views order by view_name`)
+	if err != nil {
+		return nil, err
+	}
+	needle := strings.ToUpper(text)
+	for _, v := range views {
+		src := strings.ReplaceAll(v[1], "\r\n", "\n")
+		for i, l := range strings.Split(src, "\n") {
+			if strings.Contains(strings.ToUpper(l), needle) {
+				rows = append(rows, []string{"VIEW", v[0], fmt.Sprint(i + 1), l})
+			}
+		}
+	}
+	res := &Result{IsQuery: true, Columns: []string{"OBJECT_TYPE", "OBJECT_NAME", "LINE", "TEXT"},
+		Types: []string{"VARCHAR2", "VARCHAR2", "NUMBER", "VARCHAR2"}}
+	objects := map[string]bool{}
+	for _, r := range rows {
+		objects[r[0]+"\x00"+r[1]] = true
+		if len(res.Rows) < limit {
+			line := strings.TrimRight(strings.ReplaceAll(r[3], "\t", "    "), "\r\n ")
+			res.Rows = append(res.Rows, []string{r[0], r[1], r[2], strings.TrimLeft(line, " ")})
+		}
+	}
+	res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q.", len(rows), len(objects), text)
+	if len(rows) > limit {
+		res.Message = fmt.Sprintf("%d line(s) in %d object(s) contain %q; the first %d are shown.", len(rows), len(objects), text, limit)
+	}
+	res.Duration = time.Since(start)
+	return res, nil
+}

@@ -965,3 +965,52 @@ func TestUIPastedWhereValueMatches(t *testing.T) {
 		t.Fatalf("the pasted value should match: %q err %q", m.ed.Text(), m.res.err)
 	}
 }
+
+func TestUISearchSource(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	defer m.conn.Execute(ctx, "drop package sqlcli_test_src", 1)
+	defer m.conn.Execute(ctx, "drop view sqlcli_test_srcv", 1)
+	m.ed.SetText("create or replace package sqlcli_test_src as\n  function f return number;\nend;\n/\n" +
+		"create or replace package body sqlcli_test_src as\n  function f return number is\n  begin\n    return 42; -- SqlcliNeedle in the body\n  end;\nend;\n/\n" +
+		"create or replace view sqlcli_test_srcv as\nselect 'sqlclineedle' x\n  from dual\n/")
+	m.focus = focusEditor
+	press(m, key(tea.KeyF7))
+	if m.res.err != "" {
+		t.Fatal(m.res.err)
+	}
+	drain(m, m.loadTree(true))
+	m.focus = focusTree
+	press(m, key('F'))
+	if m.mode != modePrompt || !strings.Contains(m.prompt.label, "Search in definitions") {
+		t.Fatalf("prompt: %q", m.prompt.label)
+	}
+	answer(m, "SQLCLINEEDLE")
+	r := m.res.res
+	if m.running || r == nil || m.focus != focusResults {
+		t.Fatalf("search: running %v focus %v status %q", m.running, m.focus, m.status)
+	}
+	found := map[string]string{}
+	for _, row := range r.Rows {
+		found[row[0]+" "+row[1]] = row[2] + ": " + row[3]
+	}
+	if got := found["PACKAGE BODY SQLCLI_TEST_SRC"]; got != "4: return 42; -- SqlcliNeedle in the body" {
+		t.Fatalf("package body match: %q (all %v)", got, found)
+	}
+	if got := found["VIEW SQLCLI_TEST_SRCV"]; !strings.HasPrefix(got, "1: select 'sqlclineedle'") {
+		t.Fatalf("view match: %q (all %v)", got, found)
+	}
+	if _, ok := found["PACKAGE SQLCLI_TEST_SRC"]; ok {
+		t.Fatal("the spec doesn't contain the text")
+	}
+	if !strings.Contains(m.status, "2 line(s) in 2 object(s)") {
+		t.Fatalf("status %q", m.status)
+	}
+	// nothing found
+	m.focus = focusTree
+	press(m, key('F'))
+	answer(m, "no-such-text-xyz-123")
+	if len(m.res.res.Rows) != 0 || !m.statusErr || !strings.Contains(m.status, "0 line(s)") {
+		t.Fatalf("no match: %q", m.status)
+	}
+}

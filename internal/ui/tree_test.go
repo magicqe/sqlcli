@@ -132,7 +132,7 @@ func TestPanelKeyHints(t *testing.T) {
 	m.res.set(&db.Result{IsQuery: true, Columns: []string{"N"}, Rows: [][]string{{"1"}}}, nil, nil, "") // a grid
 	for f, want := range map[focus]string{
 		focusConns:   "Enter connect  a add  e edit  v view  d delete",
-		focusTree:    "Enter open  ← close  / filter  x no filter  C collapse  i insert name  d desc  s select  e edit rows  ^D ddl  c compile",
+		focusTree:    "Enter open  ← close  / filter  F find in code  x no filter  C collapse  i insert name  d desc  s select  e edit rows  ^D ddl  c compile",
 		focusResults: "Enter record  u edit  i insert  d delete  e export",
 		focusEditor:  "F1 help  F2 conns  F3 results",
 	} {
@@ -348,5 +348,26 @@ func TestTreeReloadKeepsOpenNodes(t *testing.T) {
 	}
 	if !strings.Contains(screen(m), "▾ Tables") {
 		t.Fatalf("screen:\n%s", screen(m))
+	}
+}
+
+func TestTreeSearchSourceFlow(t *testing.T) {
+	m := treeModel(t)
+	m.focus = focusTree
+	press(m, key('F'))
+	if m.mode != modePrompt || !strings.Contains(m.prompt.label, "Search in definitions") {
+		t.Fatalf("prompt: %v %q", m.mode, m.prompt.label)
+	}
+	press(m, key(tea.KeyEscape))
+	// the search result arrives: grid with the matches, focus on the results
+	res := &db.Result{IsQuery: true, Columns: []string{"OBJECT_TYPE", "OBJECT_NAME", "LINE", "TEXT"},
+		Rows: [][]string{{"PACKAGE BODY", "TESTPKG", "12", "x := 'needle';"}}, Message: `1 line(s) in 1 object(s) contain "needle".`}
+	m.running = true
+	m.Update(sourceSearchMsg{tab: m.id, res: res})
+	if m.running || m.focus != focusResults || m.res.res != res || !strings.Contains(screen(m), "TESTPKG") || m.statusErr {
+		t.Fatalf("result: running %v focus %v status %q", m.running, m.focus, m.status)
+	}
+	if !strings.Contains(m.status, "1 line(s) in 1 object(s)") {
+		t.Fatalf("status %q", m.status)
 	}
 }
