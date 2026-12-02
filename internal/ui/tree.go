@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -713,10 +714,22 @@ func (m *Model) treeClick(y int, double bool) tea.Cmd {
 type ddlMsg struct {
 	conn, objType, name, text string
 	err                       error
+	jump                      *sourceJump // where to put the cursor (a definition search match)
+}
+
+// sourceJump is a line of an object's source to show in its DDL.
+type sourceJump struct {
+	section string // the source type: "PACKAGE BODY", "VIEW", "JAVA SOURCE" ...
+	line    int    // 1-based line in USER_SOURCE (or the view text)
+	text    string // the line's text, to find it in the DDL
+	word    string // the searched text, for the cursor column
 }
 
 // fetchDDL reads an object's DDL in the background; it opens in a new tab.
-func (m *Model) fetchDDL(objType, name string) tea.Cmd {
+func (m *Model) fetchDDL(objType, name string) tea.Cmd { return m.fetchDDLAt(objType, name, nil) }
+
+// fetchDDLAt is fetchDDL that puts the cursor on a source line.
+func (m *Model) fetchDDLAt(objType, name string, jump *sourceJump) tea.Cmd {
 	if m.conn == nil {
 		return nil
 	}
@@ -724,7 +737,7 @@ func (m *Model) fetchDDL(objType, name string) tea.Cmd {
 	conn := m.conn
 	return func() tea.Msg {
 		text, err := conn.DDL(context.Background(), objType, name)
-		return ddlMsg{conn: conn.Name, objType: objType, name: name, text: text, err: err}
+		return ddlMsg{conn: conn.Name, objType: objType, name: name, text: text, err: err, jump: jump}
 	}
 }
 
@@ -738,6 +751,12 @@ func (m *Model) ddlLoaded(msg ddlMsg) tea.Cmd {
 	m.ed.SetText(strings.TrimSuffix(msg.text, "\n"))
 	m.ddlName = msg.objType + " " + msg.name
 	m.setStatus(fmt.Sprintf("DDL of %s %s (from DBMS_METADATA)", strings.ToLower(msg.objType), msg.name), false)
+	if j := msg.jump; j != nil {
+		row, col := ddlLine(m.ed.Lines(), j)
+		m.ed.SetCursor(row, col)
+		m.setStatus(fmt.Sprintf("%s %s, line %d of the %s", strings.ToLower(msg.objType), msg.name, j.line, strings.ToLower(j.section)), false)
+		m.connectNote = m.status // shown again once the new tab is connected
+	}
 	return cmd
 }
 
@@ -934,6 +953,7 @@ func (m *Model) sourceSearchDone(msg sourceSearchMsg) {
 		return
 	}
 	m.res.set(msg.res, []string{msg.res.Message}, nil, "")
+	m.res.source = true
 	if !m.showResults {
 		m.showResults = true
 		m.layout()
@@ -942,4 +962,89 @@ func (m *Model) sourceSearchDone(msg sourceSearchMsg) {
 		m.focus = focusResults
 	}
 	m.setStatus(msg.res.Message, len(msg.res.Rows) == 0)
+}
+
+// openSourceMatch opens the object of the selected definition-search match
+// (OBJECT_TYPE, OBJECT_NAME, LINE, TEXT) in a new tab, the cursor on the line.
+func (m *Model) openSourceMatch() tea.Cmd {
+	row := m.res.selectedRow()
+	if row == nil || len(row) < 4 {
+		return nil
+	}
+	section, name := row[0], row[1]
+	line, _ := strconv.Atoi(row[2])
+	objType := strings.TrimSuffix(section, " BODY") // PACKAGE BODY -> PACKAGE, TYPE BODY -> TYPE
+	return m.fetchDDLAt(objType, name, &sourceJump{section: section, line: line, text: row[3], word: m.lastSourceSearch})
+}
+
+// ddlLine finds a source line in an object's DDL and returns its row and
+// the column of the searched word. DBMS_METADATA puts source line 1 on the
+// section's CREATE line (stored code) or starts the text one line below it
+// (views, Java sources), so line n is found near there; the line's text
+// confirms it, else it is searched in the section and then everywhere.
+func ddlLine(lines []string, j *sourceJump) (int, int) {
+	sec := strings.ToUpper(j.section)
+	start := 0
+	for i, l := range lines {
+		u := strings.ToUpper(strings.TrimSpace(l))
+		if !strings.HasPrefix(u, "CREATE ") || !strings.Contains(u, " "+sec+" ") {
+			continue
+		}
+		if (sec == "PACKAGE" || sec == "TYPE") && strings.Contains(u, " "+sec+" BODY ") {
+			continue
+		}
+		start = i
+		break
+	}
+	end := len(lines) // the section ends at the next CREATE
+	for i := start + 1; i < len(lines); i++ {
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(lines[i])), "CREATE ") {
+			end = i
+			break
+		}
+	}
+	guess := start + j.line - 1
+	if sec == "VIEW" || sec == "JAVA SOURCE" {
+		guess = start + j.line
+	}
+	guess = min(max(guess, 0), max(len(lines)-1, 0))
+	want := strings.ToUpper(strings.TrimSpace(j.text))
+	has := func(i int) bool {
+		return i >= 0 && i < len(lines) && want != "" && strings.Contains(strings.ToUpper(lines[i]), want)
+	}
+	row := -1
+	for d := 0; d <= 10 && row < 0; d++ { // near the expected line
+		switch {
+		case has(guess + d):
+			row = guess + d
+		case has(guess - d):
+			row = guess - d
+		}
+	}
+	for i := start; i < end && row < 0; i++ { // in the section
+		if has(i) {
+			row = i
+		}
+	}
+	for i := range lines { // anywhere
+		if row >= 0 {
+			break
+		}
+		if has(i) {
+			row = i
+		}
+	}
+	if row < 0 {
+		row = guess
+	}
+	if len(lines) == 0 {
+		return 0, 0
+	}
+	l := []rune(lines[row])
+	if w := strings.ToUpper(j.word); w != "" {
+		if k := strings.Index(strings.ToUpper(string(l)), w); k >= 0 {
+			return row, len([]rune(string(l)[:k]))
+		}
+	}
+	return row, len(l) - len([]rune(strings.TrimLeft(string(l), " \t")))
 }

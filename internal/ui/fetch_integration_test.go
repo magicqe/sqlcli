@@ -1014,3 +1014,39 @@ func TestUISearchSource(t *testing.T) {
 		t.Fatalf("no match: %q", m.status)
 	}
 }
+
+func TestUISearchSourceOpensObject(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	defer m.conn.Execute(ctx, "drop package sqlcli_test_src2", 1)
+	m.ed.SetText("create or replace package sqlcli_test_src2 as\n  function f return number;\nend;\n/\n" +
+		"create or replace package body sqlcli_test_src2 as\n  function f return number is\n  begin\n    return 7; -- SqlcliJump here\n  end;\nend;\n/")
+	m.focus = focusEditor
+	press(m, key(tea.KeyF7))
+	drain(m, m.loadTree(true))
+	m.focus = focusTree
+	press(m, key('F'))
+	answer(m, "sqlclijump")
+	if len(m.res.res.Rows) != 1 || !m.res.source {
+		t.Fatalf("matches: %v", m.res.res.Rows)
+	}
+	press(m, key(tea.KeyEnter)) // opens the package in a new tab, cursor on the match
+	if len(m.tabs) != 2 || m.tabIndex(m.tab) != 1 {
+		t.Fatalf("tabs %d active %d status %q", len(m.tabs), m.tabIndex(m.tab), m.status)
+	}
+	line := m.ed.Lines()[m.ed.CursorRow()]
+	if !strings.Contains(line, "return 7; -- SqlcliJump here") || !strings.HasPrefix(line[m.ed.CursorCol():], "SqlcliJump") {
+		t.Fatalf("cursor at %d,%d on %q", m.ed.CursorRow(), m.ed.CursorCol(), line)
+	}
+	if !strings.Contains(m.status, "line 4 of the package body") {
+		t.Fatalf("status %q", m.status)
+	}
+	// in the first tab, Enter on an ordinary result still opens the record view
+	m.switchTab(0)
+	run(m, "select 1 x from dual")
+	m.focus = focusResults
+	press(m, key(tea.KeyEnter))
+	if m.mode != modeRecord || m.res.source {
+		t.Fatalf("ordinary result: mode %v source %v", m.mode, m.res.source)
+	}
+}

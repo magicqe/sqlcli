@@ -21,6 +21,7 @@ type resultView struct {
 	output   []string // DBMS_OUTPUT lines
 	compile  []string // compilation errors of created PL/SQL objects
 	plan     []string // execution plan (Shift-F5), shown as text
+	source   bool     // the rows are definition-search matches (tree F): Enter opens the object
 
 	textMode bool // show the text view (always when there is no grid)
 
@@ -53,7 +54,7 @@ func (r *resultView) set(res *db.Result, messages, output []string, err string) 
 	r.edits = nil
 	r.textTop, r.textLeft = 0, 0
 	r.rangeOn, r.blockOn, r.blockAllCols, r.blockSticky = false, false, false, false
-	r.compile, r.plan = nil, nil
+	r.compile, r.plan, r.source = nil, nil, false
 	r.widths = nil
 	r.textMode = !r.hasGrid()
 	if !r.hasGrid() {

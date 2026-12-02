@@ -98,6 +98,7 @@ type tab struct {
 	spool        *spooler       // SPOOL file of this tab
 	pendingRow   int            // row to select once enough rows are fetched
 	runOnConnect bool           // run the SQL panel's text once the tab is connected (tree s / e)
+	connectNote  string         // status message to show once the tab is connected (replaces "Connected to")
 	explaining   bool           // the running script is an explain plan (Shift-F5)
 	hasPending   bool
 
@@ -853,6 +854,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.conn = msg.conn
 			m.setStatus("Connected to "+msg.name, false)
+			if m.connectNote != "" {
+				m.setStatus(m.connectNote, false)
+				m.connectNote = ""
+			}
 			if !m.inBg {
 				m.focusEditor()
 			}
@@ -1333,7 +1338,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		case "tab":
 			m.cyclePanel(1)
 		case "enter":
-			m.openRecordView()
+			return m.activateRow()
+		case "ctrl+d": // a definition-search match: the object's source
+			if m.res.source {
+				return m.openSourceMatch()
+			}
 		case "o":
 			m.res.toggleText()
 		case "u":
@@ -2599,7 +2608,8 @@ const helpText = `
  OBJECT TREE (below the connections)  Enter/→ open · ← close · i insert name · d DESC · s select * (new tab) · e edit rows (new tab) · r reload
                                       / or f filter by name (* = any text) · x remove filter · C collapse all
                                       c compile the object (ALTER ... COMPILE; errors in the results)
-                                      F find text in the source of procedures, packages, triggers, Java, views
+                                      F find text in the source of procedures, packages, triggers, Java, views;
+                                        Enter on a match opens the object at that line in a new tab
                                       Ctrl-D DDL in a new tab (package: spec and body)
  TABS (each tab has its own editor, results and Oracle session)
  ^K O        new tab on the same connection      ^K N / ^K P   next / previous tab
@@ -2874,12 +2884,21 @@ func (m *Model) click(msg tea.MouseClickMsg) tea.Cmd {
 			m.lastClickRow, m.lastClickAt = i+resultClick, time.Now()
 			if double {
 				m.lastClickAt = time.Time{}
-				m.openRecordView()
-				return nil
+				return m.activateRow()
 			}
 			m.drag = dragState{active: true, pane: focusResults, row: i}
 		}
 	}
+	return nil
+}
+
+// activateRow is Enter / a double click on a result row: the record view,
+// or for a definition-search match the object's source at that line.
+func (m *Model) activateRow() tea.Cmd {
+	if m.res.source && !m.res.showText() {
+		return m.openSourceMatch()
+	}
+	m.openRecordView()
 	return nil
 }
 

@@ -371,3 +371,34 @@ func TestTreeSearchSourceFlow(t *testing.T) {
 		t.Fatalf("status %q", m.status)
 	}
 }
+
+func TestDDLLine(t *testing.T) {
+	pkg := []string{
+		`CREATE OR REPLACE EDITIONABLE PACKAGE "MEN"."ZZ_P" as`,
+		"  function f return number; -- needle in spec",
+		"end;", "/", "",
+		`CREATE OR REPLACE EDITIONABLE PACKAGE BODY "MEN"."ZZ_P" as`,
+		"  function f return number is",
+		"  begin",
+		"    return 42; -- Needle",
+		"  end;", "end;", "/", "",
+	}
+	view := []string{`CREATE OR REPLACE FORCE EDITIONABLE VIEW "MEN"."ZZ_V" ("X") AS `, "  select 'needle' x", "  from dual;"}
+	cases := []struct {
+		lines    []string
+		j        sourceJump
+		row, col int
+	}{
+		{pkg, sourceJump{"PACKAGE BODY", 4, "return 42; -- Needle", "needle"}, 8, 18},
+		{pkg, sourceJump{"PACKAGE", 2, "function f return number; -- needle in spec", "NEEDLE"}, 1, 31},
+		{pkg, sourceJump{"PACKAGE BODY", 1, "package body zz_p as", "zz_p"}, 5, 50}, // merged into the CREATE line
+		{view, sourceJump{"VIEW", 1, "select 'needle' x", "needle"}, 1, 10},
+		{pkg, sourceJump{"PACKAGE BODY", 2, "return 42; -- Needle", ""}, 8, 4}, // line numbers off: found by text
+	}
+	for _, c := range cases {
+		j := c.j
+		if row, col := ddlLine(c.lines, &j); row != c.row || col != c.col {
+			t.Errorf("%s line %d: got %d,%d want %d,%d", j.section, j.line, row, col, c.row, c.col)
+		}
+	}
+}
