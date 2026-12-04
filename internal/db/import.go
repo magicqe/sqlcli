@@ -178,3 +178,23 @@ func (c *Conn) DeleteAllRows(ctx context.Context, owner, table string) (int64, e
 	n, _ := r.RowsAffected()
 	return n, nil
 }
+
+// ExecDDLAutonomous runs a DDL statement in an autonomous transaction, so
+// the DDL's implicit commit doesn't commit the tab's open transaction (the
+// rows of an earlier import stay uncommitted, F8 can still undo them).
+func (c *Conn) ExecDDLAutonomous(ctx context.Context, ddl string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.sc == nil {
+		return sql.ErrConnDone
+	}
+	if c.ReadOnly {
+		return fmt.Errorf("connection %q is read-only", c.Name)
+	}
+	var ex execer = c.sc
+	if c.tx != nil {
+		ex = c.tx
+	}
+	_, err := ex.ExecContext(ctx, "declare pragma autonomous_transaction; begin execute immediate :1; end;", ddl)
+	return err
+}

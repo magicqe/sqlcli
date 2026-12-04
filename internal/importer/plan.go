@@ -151,7 +151,7 @@ type Summary struct {
 func (s Summary) Message(table string) string {
 	var b strings.Builder
 	if s.Created {
-		fmt.Fprintf(&b, "Table %s created. ", table)
+		fmt.Fprintf(&b, "Table %s created (it stays after F8). ", table)
 	}
 	if s.Deleted > 0 {
 		fmt.Fprintf(&b, "%d existing row(s) deleted. ", s.Deleted)
@@ -171,8 +171,8 @@ func (s Summary) Message(table string) string {
 func (p *Plan) Run(ctx context.Context, conn *db.Conn, deleteFirst bool, opt Options, progress *atomic.Int64) (Summary, error) {
 	start := time.Now()
 	var sum Summary
-	if p.Create {
-		if _, err := conn.Execute(ctx, p.CreateSQL, 1); err != nil {
+	if p.Create { // in an autonomous transaction: the tab's open transaction stays open
+		if err := conn.ExecDDLAutonomous(ctx, p.CreateSQL); err != nil {
 			return sum, fmt.Errorf("creating %s: %w", p.Table, err)
 		}
 		sum.Created = true

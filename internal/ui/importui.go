@@ -175,17 +175,6 @@ func (m *Model) updateImport(key string) tea.Cmd {
 	case "home", "g":
 		st.top = 0
 	case "enter":
-		if st.plan.Create && m.conn.InTransaction() {
-			m.ask("CREATE TABLE is DDL and commits the open transaction. Import? (y/N)", "", false, func(v string) tea.Cmd {
-				if strings.EqualFold(strings.TrimSpace(v), "y") {
-					return m.runImport(false)
-				}
-				m.imp, m.mode = nil, modeNormal
-				m.setStatus("Import cancelled", false)
-				return nil
-			})
-			return nil
-		}
 		return m.runImport(false)
 	case "D":
 		if st.plan.Create {
@@ -344,9 +333,6 @@ func (m *Model) importView() string {
 		lines = append(lines, errStyle.Render(fmt.Sprintf("%d row(s) won't convert (red); they will be skipped into %s.", st.badCount, strings.TrimSuffix(d.Path, filepath.Ext(d.Path))+".bad")))
 	} else {
 		lines = append(lines, okStyle.Render("All rows convert."))
-	}
-	if p.Create && m.conn != nil && m.conn.InTransaction() {
-		lines = append(lines, errStyle.Render("CREATE TABLE commits the tab's open transaction."))
 	}
 
 	vis := max(m.h-3, 1)

@@ -943,8 +943,10 @@ deletes the table's existing rows first (after a question), **Esc** cancels.
 from the values — `NUMBER` if all are numbers (but not codes with leading
 zeros like `007`), `DATE` or `TIMESTAMP(6)` if all are dates, else
 `VARCHAR2(n CHAR)` sized to the longest value (CLOB beyond 4000). The
-preview shows the `CREATE TABLE`. Creating a table is DDL: with an open
-transaction sqlcli asks first.
+preview shows the `CREATE TABLE`. The table is created in an autonomous
+transaction, so its DDL doesn't commit the tab's open transaction: rows of
+an earlier, uncommitted import stay uncommitted, and F9 / F8 still cover
+every import. The new table itself stays after F8 (only its rows go).
 
 **Values** are converted for the column types: numbers may use `.` or `,`
 (`import.decimal`: `auto` reads `;`-separated files with a decimal comma)

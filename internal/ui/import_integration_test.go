@@ -134,3 +134,38 @@ func TestUIImport(t *testing.T) {
 	m.conn.Rollback()
 	_ = db.Null
 }
+
+// A second import into a new table must not commit the first one: CREATE
+// TABLE runs in an autonomous transaction, F8 / F9 cover both imports.
+func TestUIImportKeepsTransaction(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	for _, tb := range []string{"sqlcli_test_imptx", "sqlcli_test_imptx2"} {
+		m.conn.Execute(ctx, "drop table "+tb+" purge", 1)
+		defer m.conn.Execute(ctx, "drop table "+tb+" purge", 1)
+	}
+	run(m, "create table sqlcli_test_imptx (id number, name varchar2(20))")
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "a.csv"), []byte("ID,NAME\n1,a\n2,b\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.csv"), []byte("ID,NAME\n3,c\n"), 0o644)
+	count := func(tb string) string {
+		r, err := m.conn.Execute(ctx, "select count(*) from "+tb, 1)
+		if err != nil {
+			return err.Error()
+		}
+		return r.Rows[0][0]
+	}
+	for _, end := range []rune{tea.KeyF8, tea.KeyF9} {
+		run(m, "IMPORT '"+filepath.Join(dir, "a.csv")+"' INTO sqlcli_test_imptx")
+		run(m, "IMPORT '"+filepath.Join(dir, "b.csv")+"' INTO sqlcli_test_imptx2") // a new table the first time
+		if m.res.err != "" || !m.conn.InTransaction() {
+			t.Fatalf("second import: err %q tx %v", m.res.err, m.conn.InTransaction())
+		}
+		m.focus = focusEditor
+		press(m, key(end))
+		want := map[rune][2]string{tea.KeyF8: {"0", "0"}, tea.KeyF9: {"2", "1"}}[end]
+		if got := [2]string{count("sqlcli_test_imptx"), count("sqlcli_test_imptx2")}; got != want {
+			t.Fatalf("after %v: rows %v, want %v (the first import must not be committed by the CREATE TABLE)", end, got, want)
+		}
+	}
+}
