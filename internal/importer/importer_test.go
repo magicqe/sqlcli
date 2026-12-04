@@ -144,3 +144,28 @@ func TestInferAndIdentifiers(t *testing.T) {
 		}
 	}
 }
+
+func TestImportScriptLiterals(t *testing.T) {
+	m := func(kind, typ string) Mapping {
+		return Mapping{Kind: kind, Column: db.TableColumn{Name: "X", Type: typ}}
+	}
+	for _, c := range []struct {
+		v    string
+		m    Mapping
+		want string
+	}{
+		{"", m("num", "NUMBER"), "NULL"},
+		{"-12.5", m("num", "NUMBER"), "-12.5"},
+		{"O'Brien & co", m("str", "VARCHAR2"), "'O''Brien & co'"},
+		{"1999-12-31 23:59:00.000000", m("date", "DATE"), "TO_DATE('1999-12-31 23:59:00', 'YYYY-MM-DD HH24:MI:SS')"},
+		{"2026-01-02 03:04:05.123456", m("date", "TIMESTAMP(6)"), "TO_TIMESTAMP('2026-01-02 03:04:05.123456', 'YYYY-MM-DD HH24:MI:SS.FF6')"},
+		{"0A0B", m("raw", "RAW"), "HEXTORAW('0A0B')"},
+	} {
+		if got := literal(c.v, c.m); got != c.want {
+			t.Errorf("literal(%q, %s) = %s, want %s", c.v, c.m.Column.Type, got, c.want)
+		}
+	}
+	if got := literal(strings.Repeat("ab", 1100), m("clob", "CLOB")); strings.Count(got, "TO_CLOB(") != 3 {
+		t.Errorf("long clob: %d pieces", strings.Count(got, "TO_CLOB("))
+	}
+}

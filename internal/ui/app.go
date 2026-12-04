@@ -2659,7 +2659,8 @@ const helpText = `
                                       F find text in the source of procedures, packages, triggers, Java, views;
                                         the tree shows only the matching objects; Enter on a match opens
                                         the object at that line in a new tab; x removes the filters
-                                      I import a .csv/.tsv/.xlsx/.json file into the table (or a new one)
+                                      I import a .csv/.tsv/.xlsx/.json file into the table (or a new one);
+                                        in the preview S writes CREATE TABLE + INSERTs to a new tab
  IMPORT 'file' INTO table [DELETE] [SHEET 'name']   the same in the SQL panel, without the preview
                                       Ctrl-D DDL in a new tab (package: spec and body)
  TABS (each tab has its own editor, results and Oracle session)

@@ -176,6 +176,8 @@ func (m *Model) updateImport(key string) tea.Cmd {
 		st.top = 0
 	case "enter":
 		return m.runImport(false)
+	case "S": // the CREATE TABLE and INSERT statements into a new SQL tab
+		return m.importScript()
 	case "D":
 		if st.plan.Create {
 			m.setStatus("The table is new: there is nothing to delete", true)
@@ -189,6 +191,29 @@ func (m *Model) updateImport(key string) tea.Cmd {
 		})
 	}
 	return nil
+}
+
+// importScript opens a new SQL tab with the import as an SQL script.
+func (m *Model) importScript() tea.Cmd {
+	st := m.imp
+	m.imp, m.mode = nil, modeNormal
+	text := st.plan.Script()
+	table := st.plan.Table
+	cmd := m.openTab() // its own session on the same connection
+	m.ed.SetText(strings.TrimSuffix(text, "\n"))
+	m.ed.SetCursor(0, 0)
+	m.ddlName = "IMPORT " + strings.ToLower(table) // ^K D offers <table>.sql
+	msg := fmt.Sprintf("Script for %s: %d INSERT statement(s)", table, len(st.plan.Data.Rows)-st.badCount)
+	if st.plan.Create {
+		msg += " after the CREATE TABLE"
+	}
+	if st.badCount > 0 {
+		msg += fmt.Sprintf("; %d row(s) that don't convert are comments", st.badCount)
+	}
+	msg += ". F7 runs it."
+	m.setStatus(msg, false)
+	m.connectNote = msg
+	return cmd
 }
 
 // runImport loads the planned rows in the background.
@@ -349,6 +374,7 @@ func (m *Model) importView() string {
 	if !p.Create {
 		hint += hintKey.Render("D") + hintText.Render(" delete existing rows first  ")
 	}
+	hint += hintKey.Render("S") + hintText.Render(" SQL script to a new tab  ")
 	hint += hintKey.Render("↑↓ PgUp PgDn") + hintText.Render(" scroll  ") + hintKey.Render("Esc") + hintText.Render(" cancel")
 	if m.mode == modePrompt {
 		hint = m.bottomLine()

@@ -169,3 +169,50 @@ func TestUIImportKeepsTransaction(t *testing.T) {
 		}
 	}
 }
+
+func TestUIImportScript(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	m.conn.Execute(ctx, "drop table sqlcli_test_impscr purge", 1)
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_impscr purge", 1)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "scr.csv"), []byte("Id;Name;Born\n1;O'Brien & co;31.12.2025\n2;Bob;01.01.2026\n3;Cyril;\n"), 0o644)
+	drain(m, m.loadTree(true))
+	m.focus = focusTree
+	tr := m.tree()
+	tr.selectNode(tr.groups[0]) // a group: sqlcli asks for the table
+	press(m, key('I'))
+	answer(m, filepath.Join(dir, "scr.csv"))
+	answer(m, "sqlcli_test_impscr")
+	if m.mode != modeImport || !m.imp.plan.Create || !strings.Contains(screen(m), "S SQL script to a new tab") {
+		t.Fatalf("preview: mode %v status %q", m.mode, m.status)
+	}
+	press(m, key('S'))
+	if len(m.tabs) != 2 || m.tabIndex(m.tab) != 1 || m.mode != modeNormal {
+		t.Fatalf("new tab: %d tabs, active %d", len(m.tabs), m.tabIndex(m.tab))
+	}
+	text := m.ed.Text()
+	for _, want := range []string{"SET DEFINE OFF;", "create table SQLCLI_TEST_IMPSCR (", "  BORN DATE\n);",
+		"INSERT INTO SQLCLI_TEST_IMPSCR (ID, NAME, BORN)\n  VALUES (1, 'O''Brien & co', TO_DATE('2025-12-31 00:00:00', 'YYYY-MM-DD HH24:MI:SS'));",
+		"VALUES (3, 'Cyril', NULL);"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("script lacks %q:\n%s", want, text)
+		}
+	}
+	if !strings.Contains(m.status, "3 INSERT statement(s) after the CREATE TABLE") {
+		t.Fatalf("status %q", m.status)
+	}
+	if _, err := m.conn.Execute(ctx, "select 1 from sqlcli_test_impscr", 1); err == nil {
+		t.Fatal("S must not create the table itself")
+	}
+	m.focus = focusEditor
+	press(m, key(tea.KeyF7)) // run the script
+	if m.res.err != "" {
+		t.Fatalf("running the script: %s", m.res.err)
+	}
+	r, _ := m.conn.Execute(ctx, "select count(*), max(name) keep (dense_rank first order by id) from sqlcli_test_impscr", 1)
+	if r.Rows[0][0] != "3" || r.Rows[0][1] != "O'Brien & co" {
+		t.Fatalf("rows: %v", r.Rows)
+	}
+	m.conn.Rollback()
+}
