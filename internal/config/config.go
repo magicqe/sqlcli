@@ -90,6 +90,15 @@ type UI struct {
 	SelectionColor    string `toml:"selection_color"`      // background of the selected result row: 0-255 or "#rrggbb"
 }
 
+// Import configures loading files into tables (tree Shift-I, IMPORT).
+type Import struct {
+	BatchSize  int    `toml:"batch_size"`  // rows sent to the database at once
+	DateFormat string `toml:"date_format"` // dates besides ISO ones, Oracle style: "dd.mm.yyyy [hh24:mi[:ss]]"
+	Decimal    string `toml:"decimal"`     // decimal separator in text files: "auto" (";"-separated files: ","), "." or ","
+	OnError    string `toml:"on_error"`    // a row that fails: "skip" (write it to file.bad) or "stop"
+	Encoding   string `toml:"encoding"`    // text files: "auto" (BOM or UTF-8), "utf-8", "utf-16", "windows-1250", "windows-1252", "iso-8859-2"
+}
+
 type History struct {
 	Path       string `toml:"path,omitempty"` // empty = default location
 	MaxEntries int    `toml:"max_entries"`    // shown in the history browser
@@ -106,6 +115,7 @@ type Config struct {
 	Query       Query              `toml:"query"`
 	History     History            `toml:"history"`
 	UI          UI                 `toml:"ui"`
+	Import      Import             `toml:"import"`
 	Keys        map[string]KeyList `toml:"keys,omitempty"` // action -> keys (see keys.go)
 	Connections []Connection       `toml:"connections"`
 
@@ -118,6 +128,7 @@ func Default() *Config {
 		Query:   Query{MaxRows: 1000, TimeoutSeconds: 0, AutoCommit: false, DBMSOutput: true, Substitution: true},
 		History: History{MaxEntries: 500},
 		UI:      UI{Mouse: true, ShowConnections: true, RecordPage: 10, SaveSessionOnExit: true, SelectionColor: "24"},
+		Import:  Import{BatchSize: 1000, DateFormat: "dd.mm.yyyy", Decimal: "auto", OnError: "skip", Encoding: "auto"},
 	}
 }
 
@@ -177,6 +188,9 @@ func Load(path string) (*Config, error) {
 	if cfg.UI.RecordPage <= 0 {
 		cfg.UI.RecordPage = 10
 	}
+	if err := cfg.Import.check(); err != nil {
+		return nil, fmt.Errorf("config %s: [import] %w", path, err)
+	}
 	if _, err := cfg.KeyMap(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -230,4 +244,35 @@ func validColor(c string) bool {
 	}
 	n, err := strconv.Atoi(c)
 	return err == nil && n >= 0 && n <= 255
+}
+
+func (im *Import) check() error {
+	if im.BatchSize <= 0 {
+		im.BatchSize = 1000
+	}
+	if im.DateFormat == "" {
+		im.DateFormat = "dd.mm.yyyy"
+	}
+	switch im.Decimal {
+	case "":
+		im.Decimal = "auto"
+	case "auto", ".", ",":
+	default:
+		return fmt.Errorf("decimal %q: use \"auto\", \".\" or \",\"", im.Decimal)
+	}
+	switch im.OnError {
+	case "":
+		im.OnError = "skip"
+	case "skip", "stop":
+	default:
+		return fmt.Errorf("on_error %q: use \"skip\" or \"stop\"", im.OnError)
+	}
+	switch strings.ToLower(im.Encoding) {
+	case "":
+		im.Encoding = "auto"
+	case "auto", "utf-8", "utf8", "utf-16", "utf16", "windows-1250", "cp1250", "windows-1252", "cp1252", "iso-8859-2", "latin2":
+	default:
+		return fmt.Errorf("encoding %q: use auto, utf-8, utf-16, windows-1250, windows-1252 or iso-8859-2", im.Encoding)
+	}
+	return nil
 }

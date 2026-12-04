@@ -7,6 +7,7 @@ All notable changes to sqlcli. The format follows
 
 ### Added
 
+- **Import** of CSV, TSV, XLSX and JSON files into an existing table or a new one (types guessed): Shift-I in the object tree with a preview, or `IMPORT 'file' INTO table [DELETE] [SHEET 'name']`; batches in the tab's transaction; bad rows skipped into `file.bad`; `[import]` settings.
 - **Editor**
   - Code completion for tables, columns and package members (`editor.completion`).
   - Search and replace: `^R`, or `^K F` with options `r` (replace), `c` (match case), `a` (all without asking).

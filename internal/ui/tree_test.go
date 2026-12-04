@@ -132,7 +132,7 @@ func TestPanelKeyHints(t *testing.T) {
 	m.res.set(&db.Result{IsQuery: true, Columns: []string{"N"}, Rows: [][]string{{"1"}}}, nil, nil, "") // a grid
 	for f, want := range map[focus]string{
 		focusConns:   "Enter connect  a add  e edit  v view  d delete",
-		focusTree:    "Enter open  ← close  / filter  F find in code  x no filter  C collapse  i insert name  d desc  s select  e edit rows  ^D ddl  c compile",
+		focusTree:    "Enter open  ← close  / filter  F find code  x no filter  C collapse  i insert  d desc  s select  e edit  I import  ^D ddl  c compile",
 		focusResults: "Enter record  u edit  i insert  d delete  e export",
 		focusEditor:  "F1 help  F2 conns  F3 results",
 	} {
@@ -433,5 +433,28 @@ func TestTreeCodeFilter(t *testing.T) {
 	m.Update(sourceSearchMsg{tab: m.id, text: "none", res: &db.Result{IsQuery: true, Columns: res.Columns}})
 	if m.tree().code != "" {
 		t.Fatal("no matches: no tree filter")
+	}
+}
+
+func TestParseImportCommand(t *testing.T) {
+	c, err := parseImport("IMPORT '/tmp/my file.csv' INTO men.emp DELETE SHEET 'Data 1';")
+	if err != nil || c.path != "/tmp/my file.csv" || c.owner != "MEN" || c.table != "EMP" || !c.deleteFirst || c.sheet != "Data 1" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	c, err = parseImport(`import x.json into "Mixed"`)
+	if err != nil || c.table != "Mixed" || c.deleteFirst {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := parseImport("IMPORT x.csv"); err == nil {
+		t.Fatal("INTO is required")
+	}
+	if !isImport("import 'a' into b") || isImport("select 1 from dual") {
+		t.Fatal("isImport")
+	}
+	if got := tableNameFor("/x/Sales 2026-01.csv"); got != "SALES_2026_01" {
+		t.Fatalf("table name: %s", got)
+	}
+	if !db.IsLineCommand("IMPORT 'a.csv' INTO t") {
+		t.Fatal("IMPORT is a one-line command")
 	}
 }

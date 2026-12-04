@@ -31,6 +31,13 @@
   save_session_on_exit = true   # save the loaded session when quitting
   selection_color = "24"    # selected result row: 256-colour number or "#rrggbb"
 
+[import]
+  batch_size = 1000         # rows sent to the database at once
+  date_format = "dd.mm.yyyy"  # dates besides ISO ones (Oracle style; a time may follow)
+  decimal = "auto"          # "auto" (";"-separated files use ","), "." or ","
+  on_error = "skip"         # a row that doesn't fit: "skip" (into file.bad) or "stop"
+  encoding = "auto"         # text files: auto (BOM or UTF-8), utf-8, utf-16, windows-1250, windows-1252, iso-8859-2
+
 [history]
   path = ""                 # SQLite file; empty = ~/.local/state/sqlcli/history.db
                             # (Windows: %LOCALAPPDATA%\sqlcli\history.db)

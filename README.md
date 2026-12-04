@@ -42,6 +42,9 @@ in a searchable SQLite history.
   open DDL (`DBMS_METADATA`), `select *` or an editable query in a new tab.
 - **Tabs and sessions** – several SQL tabs, each with its own Oracle session
   and connection; save and restore all tabs as named sessions.
+- **Import** – load CSV, TSV, XLSX or JSON files into a table, or into a new
+  table created from the file (Shift-I in the object tree, or `IMPORT 'file' INTO table`),
+  with a preview, in the tab's transaction; rows that don't fit go to a `.bad` file.
 - **History** – every statement with its time, duration, row count and error,
   searchable (`F6`).
 - **Mouse** – click panels and tabs, wheel scrolling, drag to copy.
@@ -138,7 +141,8 @@ internal/db/       Oracle access (godror), statement splitting, SQL*Plus command
 internal/script/   SQL*Plus script expansion (DEFINE, @file, SPOOL, …)
 internal/editor/   JOE-style editor, highlighting, completion popup
 internal/complete/ code completion
-internal/export/   CSV / TSV / JSON / XLSX / XLS export
+internal/export/   CSV / TSV / JSON / XLSX / XLS / SQL export
+internal/importer/ CSV / TSV / XLSX / JSON import
 internal/history/  SQLite history and sessions
 internal/ui/       Bubble Tea user interface
 ```

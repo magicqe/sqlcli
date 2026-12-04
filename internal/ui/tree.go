@@ -535,6 +535,9 @@ func (m *Model) updateTree(key string) tea.Cmd {
 		}
 		t.top = 0
 		t.selectNode(group)
+	case "I": // import a file into the selected table (or a table you name)
+		m.askImport(n)
+		return nil
 	case "F": // find text in the source of stored code and views
 		m.askSearchSource()
 		return nil

@@ -309,6 +309,7 @@ connection, and is loaded again after `CREATE`, `DROP`, `ALTER` or `RENAME`
 | s | open a **new SQL tab** with `select * from` the table, view or synonym and run it at once |
 | e | open a **new SQL tab** to edit the table's rows: `select rowid, col1, col2, … from table`, run at once; the result can be edited with u, i and d |
 | / or f | **filter** the objects by name (see below) |
+| I (Shift-i) | **import** a CSV, TSV, XLSX or JSON file into the selected table, or into a table you name — a new one is created (see [Importing](#importing)) |
 | F (Shift-f) | **find text in definitions**: asks for a text and searches the source of procedures, functions, packages and package bodies, types, triggers, Java sources and views (case-insensitive). The matching lines show in the results grid — `OBJECT_TYPE`, `OBJECT_NAME`, `LINE`, `TEXT` — and the status line says how many lines in how many objects contain it (at most 5000 lines are shown). **Enter**, Ctrl-D or a double click on a match opens the object's source (DDL) in a new tab with the cursor on that line and the searched word. The **tree is filtered** too: it shows only the objects whose source contains the text (`F "text"` on its last line; together with a name filter if one is set); **x** removes it |
 | x | remove the filters — the name filter and the F search (the selected object stays selected) |
 | C (Shift-c) | collapse the whole tree (groups and objects); the selection moves to its group |
@@ -874,7 +875,7 @@ extension picks the format:
 | `.csv` | comma-separated, header row, quoted where needed (RFC 4180) |
 | `.tsv` | tab-separated, header row |
 | `.json` | an array of objects, one per row, keys in column order |
-| `.xlsx` | Excel workbook (sheet `Result`), up to 1,048,575 rows |
+| `.xlsx` | Excel workbook (sheet `Result`), up to 1,048,575 rows; a cell holds at most 32,767 characters (longer values are cut) |
 | `.xls` | Excel 2003 XML spreadsheet — opens in Excel (which may warn that the content is XML) and LibreOffice; up to 65,535 rows |
 | `.sql` | **INSERT statements**, one per row — only for a query of **one table** (see below) |
 
@@ -908,6 +909,60 @@ extension picks the format:
 The selected row is shown in blue (`ui.selection_color`, a 256-colour number
 or `"#rrggbb"`); while the results pane doesn't have focus it stays marked in
 dim grey.
+
+### Importing
+
+A **CSV, TSV, XLSX or JSON file** can be loaded into a table — an existing
+one, or a new one sqlcli creates from the file.
+
+* **Shift-I in the object tree** on a table imports into that table; on
+  anything else sqlcli asks for the table name (offering the file's name),
+  existing or new. It first asks for the file (Tab completes).
+* **`IMPORT 'file' INTO [owner.]table [DELETE] [SHEET 'name']`** in the SQL
+  panel does the same without the preview, also in `@scripts`. `DELETE`
+  deletes the table's rows first; `SHEET` picks an XLSX sheet.
+
+| Format | Read as |
+|---|---|
+| `.csv`, `.txt` | header row; separator detected (`,` `;` tab `\|`); quotes as usual; UTF-8 (with or without BOM), UTF-16, or `import.encoding` |
+| `.tsv` | the same, tab-separated |
+| `.xlsx` | the active sheet (or `SHEET`), header row; numbers as numbers, date cells as dates (to the microsecond) |
+| `.json` | an array of objects, or one object per line; keys are the columns, `null` is NULL, nested values become JSON text |
+
+Old binary `.xls` files can't be read: save them as `.xlsx`.
+
+**The preview** (Shift-I) shows how the file's columns match the table's —
+by name, ignoring case, accents, spaces and `-` (`Order Date` matches
+`ORDER_DATE`) — which file columns are left out and which table columns get
+their defaults, and the first 20 rows as they will be sent, with values that
+won't convert in red and how many rows won't. **Enter** imports, **D**
+deletes the table's existing rows first (after a question), **Esc** cancels.
+
+**A new table** gets a column per file column: the name from the header
+(`Meno zákazníka` → `MENO_ZAKAZNIKA`; reserved words get a `_`), the type
+from the values — `NUMBER` if all are numbers (but not codes with leading
+zeros like `007`), `DATE` or `TIMESTAMP(6)` if all are dates, else
+`VARCHAR2(n CHAR)` sized to the longest value (CLOB beyond 4000). The
+preview shows the `CREATE TABLE`. Creating a table is DDL: with an open
+transaction sqlcli asks first.
+
+**Values** are converted for the column types: numbers may use `.` or `,`
+(`import.decimal`: `auto` reads `;`-separated files with a decimal comma)
+and group digits (`1 234,50`, `1,234.50`); dates may be ISO
+(`2026-01-31`, `2026-01-31 14:30:00.5`) or `import.date_format`
+(`dd.mm.yyyy`, with or without a time); RAW is hex; empty values are NULL;
+CLOBs may be longer than 32 KB. Invisible characters are not removed from
+file values.
+
+**Loading** runs in the tab's transaction in batches of `import.batch_size`
+rows — **F9 commits, F8 rolls back the whole import** (with `DELETE`, the
+deleted rows come back too). The status line counts the rows (`Importing…
+12000 / 50000 rows`); Ctrl-C stops (the rows loaded so far stay in the
+transaction). **Rows that don't fit** — a value that doesn't convert, or a
+row Oracle refuses (too long, a constraint …) — are skipped and written to
+`file.bad` next to the file, as CSV with the row's number, the reason and
+its values; the summary says how many (`import.on_error = "stop"` stops at
+the first one instead).
 
 ### Display rules
 
@@ -1251,7 +1306,8 @@ cmd/sqlcli/          entry point, command-line options
 internal/config/     TOML configuration
 internal/db/         Oracle access (godror), statement splitting
 internal/editor/     JOE-style editor
-internal/export/     CSV / TSV / JSON export
+internal/export/     CSV / TSV / JSON / XLSX / XLS / SQL export
+internal/importer/   CSV / TSV / XLSX / JSON import
 internal/history/    SQLite history store
 internal/ui/         Bubble Tea user interface
 ```

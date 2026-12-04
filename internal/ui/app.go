@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -51,6 +52,7 @@ const (
 	modeSessions
 	modeText    // the text editor panel (CLOB values)
 	modeReplace // search and replace: asking at each match
+	modeImport  // the import preview (tree Shift-I)
 )
 
 type prompt struct {
@@ -103,12 +105,15 @@ type tab struct {
 	hasPending   bool
 
 	// last statement run, shown at the bottom of the SQL panel
-	runState   runState
-	runElapsed time.Duration
-	runAt      time.Time // when it finished
-	runSummary string    // e.g. "3 rows updated", "ORA-00942: ..."
-	runIsQuery bool      // summary is the live row count of the result
-	exporting  bool
+	runState    runState
+	runElapsed  time.Duration
+	runAt       time.Time // when it finished
+	runSummary  string    // e.g. "3 rows updated", "ORA-00942: ..."
+	runIsQuery  bool      // summary is the live row count of the result
+	exporting   bool
+	importing   bool          // rows of a file are loading (progress in the status line)
+	importTotal int           // rows in the file
+	importDone  *atomic.Int64 // rows done so far
 }
 
 type runState int
@@ -159,10 +164,12 @@ type Model struct {
 
 	sessList         []history.SessionInfo // F10 session window
 	sessSel          int
-	sessionName      string // last saved or loaded session, offered when saving
-	lastSourceSearch string // last text searched in definitions (tree F)
-	startSession     string // session to load at start (-s)
-	exitMsg          string // shown after the program ends
+	sessionName      string       // last saved or loaded session, offered when saving
+	lastSourceSearch string       // last text searched in definitions (tree F)
+	lastImport       string       // last file imported (tree Shift-I)
+	imp              *importState // the import preview, in modeImport
+	startSession     string       // session to load at start (-s)
+	exitMsg          string       // shown after the program ends
 
 	histEntries []history.Entry
 	histSel     int
@@ -498,6 +505,7 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 		m.spool = &spooler{}
 	}
 	conn, hist, maxRows, id, spool := m.conn, m.hist, m.cfg.Query.MaxRows, m.id, m.spool
+	importEnc, importOpt := m.cfg.Import.Encoding, m.importOptions()
 	var sqlTexts []string
 	for _, st := range steps {
 		if st.Kind == script.SQL {
@@ -545,6 +553,29 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 			s := st.Text
 			spool.statement(s)
 			t0 := time.Now()
+			if isImport(s) { // IMPORT 'file' INTO table: load the file (no preview)
+				msg, created, err := runImportCommand(ctx, conn, s, importEnc, importOpt)
+				out.ddl = out.ddl || created
+				if hist != nil {
+					e := history.Entry{Connection: conn.Name, SQL: db.Normalize(s), ExecutedAt: t0, DurationMS: time.Since(t0).Milliseconds()}
+					if err != nil {
+						e.Error = db.CleanError(err)
+					}
+					_ = hist.Add(e)
+				}
+				if msg != "" {
+					out.messages = append(out.messages, label(i, msg))
+					spool.write(msg)
+				}
+				if err != nil {
+					if many {
+						err = fmt.Errorf("statement %d: %w", i+1, err)
+					}
+					out.err = err
+					break
+				}
+				continue
+			}
 			res, err := conn.Execute(ctx, s, maxRows)
 			if res != nil {
 				out.output = append(out.output, res.Output...)
@@ -677,7 +708,7 @@ func (m *Model) rowsStatus() string {
 
 func (m *Model) ask(label, initial string, mask bool, onSubmit func(string) tea.Cmd) {
 	back := modeNormal
-	if m.mode == modeRecord || m.mode == modeText { // a question from the record view / text panel returns to it
+	if m.mode == modeRecord || m.mode == modeText || m.mode == modeImport { // a question from the record view / text panel / import preview returns to it
 		back = m.mode
 	}
 	if m.mode == modePrompt {
@@ -887,6 +918,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case ddlMsg:
 		return m, m.ddlLoaded(msg)
+
+	case importPlanMsg:
+		return m, m.onTab(msg.tab, func() tea.Cmd { m.importPlanned(msg); return nil })
+
+	case importDoneMsg:
+		return m, m.onTab(msg.tab, func() tea.Cmd { return m.importFinished(msg) })
 
 	case sourceSearchMsg:
 		return m, m.onTab(msg.tab, func() tea.Cmd { m.sourceSearchDone(msg); return nil })
@@ -1159,6 +1196,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.updateText(key, text)
 	case modeReplace:
 		return m.updateReplace(key)
+	case modeImport:
+		return m.updateImport(key)
 	case modeHelp:
 		if !m.scrollHelp(key) {
 			m.mode = modeNormal
@@ -2082,9 +2121,16 @@ func (m *Model) View() tea.View {
 	case modeText:
 		v.SetContent(m.textView())
 		return v
+	case modeImport:
+		v.SetContent(m.importView())
+		return v
 	case modePrompt:
 		if m.prompt.back == modeText && m.text != nil { // a question from the text panel: over it
 			v.SetContent(m.textView())
+			return v
+		}
+		if m.prompt.back == modeImport && m.imp != nil { // a question from the import preview: over it
+			v.SetContent(m.importView())
 			return v
 		}
 	case modeReplace:
@@ -2174,6 +2220,8 @@ func (m *Model) statusLine() string {
 	msg := m.status
 	if m.kPrefix {
 		msg = "^K-  (X quit, Q close tab, O new tab, N/P next/previous tab, E sessions, D save / I load SQL, H help)"
+	} else if m.running && m.importing {
+		msg = m.importStatus()
 	} else if m.running && m.exporting {
 		msg = fmt.Sprintf("Exporting %d rows…", len(m.res.res.Rows))
 	} else if m.running && m.fetching && m.afterFetch != nil && m.res.res != nil {
@@ -2611,6 +2659,8 @@ const helpText = `
                                       F find text in the source of procedures, packages, triggers, Java, views;
                                         the tree shows only the matching objects; Enter on a match opens
                                         the object at that line in a new tab; x removes the filters
+                                      I import a .csv/.tsv/.xlsx/.json file into the table (or a new one)
+ IMPORT 'file' INTO table [DELETE] [SHEET 'name']   the same in the SQL panel, without the preview
                                       Ctrl-D DDL in a new tab (package: spec and body)
  TABS (each tab has its own editor, results and Oracle session)
  ^K O        new tab on the same connection      ^K N / ^K P   next / previous tab
@@ -4000,7 +4050,7 @@ func (m *Model) keyHints() [][2]string {
 		return [][2]string{{"Enter", "connect"}, {"a", "add"}, {"e", "edit"}, {"v", "view"}, {"d", "delete"},
 			{"Tab", "tree"}, {"Esc", "editor"}, {m.keyLabel("connections"), "hide"}, {m.keyLabel("help"), "help"}}
 	case focusTree:
-		return [][2]string{{"Enter", "open"}, {"←", "close"}, {"/", "filter"}, {"F", "find in code"}, {"x", "no filter"}, {"C", "collapse"}, {"i", "insert name"}, {"d", "desc"}, {"s", "select"}, {"e", "edit rows"},
+		return [][2]string{{"Enter", "open"}, {"←", "close"}, {"/", "filter"}, {"F", "find code"}, {"x", "no filter"}, {"C", "collapse"}, {"i", "insert"}, {"d", "desc"}, {"s", "select"}, {"e", "edit"}, {"I", "import"},
 			{"^D", "ddl"}, {"c", "compile"}, {"r", "reload"}, {"Tab", "results"}, {"Esc", "editor"}, {m.keyLabel("help"), "help"}}
 	case focusResults:
 		if m.res.showText() {

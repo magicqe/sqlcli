@@ -1,0 +1,136 @@
+package ui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"sqlcli/internal/db"
+	"sqlcli/internal/export"
+)
+
+func TestUIImport(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	dir := t.TempDir()
+	drop := func(tbl string) { m.conn.Execute(ctx, "drop table "+tbl+" purge", 1) }
+	drop("sqlcli_test_imp")
+	drop("sqlcli_test_impnew")
+	defer drop("sqlcli_test_imp")
+	defer drop("sqlcli_test_impnew")
+	run(m, "create table sqlcli_test_imp (id number(10,2), name varchar2(30), born date, at timestamp(6), doc clob, bin raw(16))")
+	run(m, `insert into sqlcli_test_imp values (1.5, 'O''Brien & co, "x"'||chr(10)||'line 2', date '1999-12-31', timestamp '2026-01-02 03:04:05.123456', rpad(to_clob('x'), 40000, 'yz'), hextoraw('0A0B'))`)
+	run(m, "insert into sqlcli_test_imp (id, name) values (-2, 'Žofia')")
+	press(m, key(tea.KeyF9))
+	snapshot := func() string {
+		r, err := m.conn.Execute(ctx, `select id || '|' || name || '|' || to_char(born, 'YYYY-MM-DD HH24:MI:SS') || '|' ||
+			to_char(at, 'YYYY-MM-DD HH24:MI:SS.FF6') || '|' || dbms_lob.getlength(doc) || '|' || dbms_lob.substr(doc, 20, 39980) || '|' || rawtohex(bin)
+			from sqlcli_test_imp order by id`, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, row := range r.Rows {
+			out = append(out, row[0])
+		}
+		return strings.Join(out, "\n")
+	}
+	before := snapshot()
+	r, err := m.conn.Execute(ctx, "select * from sqlcli_test_imp order by id", -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"rows.csv", "rows.tsv", "rows.json", "rows.xlsx"} {
+		if err := export.WriteFile(filepath.Join(dir, f), r.Columns, r.Types, r.Rows); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. through the tree: Shift-I on the table, preview, Enter
+	drain(m, m.loadTree(true))
+	tr := m.tree()
+	for _, g := range tr.groups {
+		for _, n := range g.children {
+			if n.name == "SQLCLI_TEST_IMP" {
+				g.open = true
+				tr.selectNode(n)
+			}
+		}
+	}
+	run(m, "delete from sqlcli_test_imp")
+	m.focus = focusTree
+	press(m, key('I'))
+	answer(m, filepath.Join(dir, "rows.csv"))
+	if m.mode != modeImport || m.imp == nil || m.imp.plan.Create || len(m.imp.plan.Map) != 6 {
+		t.Fatalf("preview: mode %v status %q", m.mode, m.status)
+	}
+	if s := screen(m); !strings.Contains(s, "Import rows.csv → SQLCLI_TEST_IMP") || !strings.Contains(s, "All rows convert.") {
+		t.Fatalf("preview screen:\n%s", s)
+	}
+	press(m, key(tea.KeyEnter))
+	if m.running || m.statusErr || !strings.Contains(m.status, "2 row(s) imported into SQLCLI_TEST_IMP") || !m.conn.InTransaction() {
+		t.Fatalf("csv import: %q", m.status)
+	}
+	if got := snapshot(); got != before {
+		t.Fatalf("csv rows differ:\nbefore %s\nafter  %s", before, got)
+	}
+
+	// 2. IMPORT command, each format, DELETE first
+	for _, f := range []string{"rows.tsv", "rows.json", "rows.xlsx"} {
+		run(m, "IMPORT '"+filepath.Join(dir, f)+"' INTO sqlcli_test_imp DELETE")
+		if m.res.err != "" {
+			t.Fatalf("%s: %s", f, m.res.err)
+		}
+		want := before
+		if f == "rows.xlsx" { // an Excel cell holds at most 32767 characters: the export cut the CLOB
+			want = strings.Replace(before, "|40000|yzyzyzyzyzyzyzyzyzyz|", "|32767||", 1)
+		}
+		if got := snapshot(); got != want {
+			t.Fatalf("%s rows differ:\nwant %s\ngot  %s", f, want, got)
+		}
+	}
+	press(m, key(tea.KeyF8)) // the whole import rolls back
+	if got := snapshot(); got != before {
+		t.Fatalf("after rollback: %s", got)
+	}
+
+	// 3. a new table from a CSV: names from the headers, types guessed; bad rows skipped
+	csv := "Číslo;Meno zákazníka;Dátum;Suma\n1;Anna;31.12.2025;1 234,50\n2;Bob;01.01.2026;7\n3;Cyril;nie je dátum;8\n"
+	os.WriteFile(filepath.Join(dir, "new.csv"), []byte(csv), 0o644)
+	run(m, "IMPORT '"+filepath.Join(dir, "new.csv")+"' INTO sqlcli_test_impnew")
+	if m.res.err != "" {
+		t.Fatalf("new table: %s", m.res.err)
+	}
+	cols, _ := m.conn.TableColumns(ctx, "", "SQLCLI_TEST_IMPNEW")
+	var desc []string
+	for _, c := range cols {
+		desc = append(desc, c.Name+" "+c.Type)
+	}
+	if got := strings.Join(desc, ", "); got != "CISLO NUMBER, MENO_ZAKAZNIKA VARCHAR2, DATUM VARCHAR2, SUMA NUMBER" {
+		t.Fatalf("new columns: %s", got) // DATUM is text: one value isn't a date
+	}
+	if res, _ := m.conn.Execute(ctx, "select count(*), sum(suma) from sqlcli_test_impnew", 1); res.Rows[0][0] != "3" || res.Rows[0][1] != "1249.5" {
+		t.Fatalf("new rows: %v", res.Rows)
+	}
+	if !strings.Contains(strings.Join(m.res.messages, " "), "Table SQLCLI_TEST_IMPNEW created") {
+		t.Fatalf("messages: %v", m.res.messages)
+	}
+
+	// 4. bad rows: a non-number and a value too long are skipped into new2.bad
+	os.WriteFile(filepath.Join(dir, "new2.csv"), []byte("CISLO;MENO_ZAKAZNIKA;SUMA\n4;Dana;1\nfive;Eva;2\n6;"+strings.Repeat("x", 300)+";3\n7;Fero;4\n"), 0o644)
+	run(m, "IMPORT '"+filepath.Join(dir, "new2.csv")+"' INTO sqlcli_test_impnew")
+	msg := strings.Join(m.res.messages, " ")
+	if m.res.err != "" || !strings.Contains(msg, "2 row(s) imported") || !strings.Contains(msg, "2 row(s) skipped") {
+		t.Fatalf("bad rows: %q %q", msg, m.res.err)
+	}
+	bad, _ := os.ReadFile(filepath.Join(dir, "new2.bad"))
+	if !strings.Contains(string(bad), "ROW;ERROR;CISLO;MENO_ZAKAZNIKA;SUMA") || !strings.Contains(string(bad), `3;"CISLO: ""five"" is not a number"`) || !strings.Contains(string(bad), "ORA-12899") {
+		t.Fatalf("bad file:\n%s", bad)
+	}
+	m.conn.Rollback()
+	_ = db.Null
+}
