@@ -8,13 +8,18 @@ import (
 
 // Script writes the plan as an SQL script instead of loading it: a
 // CREATE TABLE for a new table, then one INSERT per row with the values as
-// Oracle literals (converted as the import would send them). Rows that
-// don't convert become comments with the reason. There is no COMMIT.
+// Oracle literals (converted as the import would send them), and a SELECT
+// of the table. Rows that don't convert become comments with the reason;
+// commented-out DROP TABLE and DELETE lines at the top help to start
+// again. There is no COMMIT.
 func (p *Plan) Script() string {
 	var b strings.Builder
 	table := qualified(p.Owner, p.Table)
 	fmt.Fprintf(&b, "-- %d row(s) of %s for %s, written by sqlcli on %s\n", len(p.Data.Rows), p.Data.Path, table, time.Now().Format("2006-01-02 15:04:05"))
 	b.WriteString("SET DEFINE OFF;\n\n") // & in values must not ask for substitution variables
+	// to start again: remove the comment mark of the line you need
+	fmt.Fprintf(&b, "-- DROP TABLE %s PURGE;\n", table)
+	fmt.Fprintf(&b, "-- DELETE FROM %s;\n\n", table)
 	if p.Create {
 		b.WriteString(p.CreateSQL + ";\n\n")
 	}
@@ -35,6 +40,7 @@ func (p *Plan) Script() string {
 		}
 		b.WriteString(head + strings.Join(vals, ", ") + ");\n")
 	}
+	fmt.Fprintf(&b, "\nSELECT * FROM %s;\n", table)
 	return b.String()
 }
 

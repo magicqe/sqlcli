@@ -194,7 +194,9 @@ func TestUIImportScript(t *testing.T) {
 	text := m.ed.Text()
 	for _, want := range []string{"SET DEFINE OFF;", "create table SQLCLI_TEST_IMPSCR (", "  BORN DATE\n);",
 		"INSERT INTO SQLCLI_TEST_IMPSCR (ID, NAME, BORN)\n  VALUES (1, 'O''Brien & co', TO_DATE('2025-12-31 00:00:00', 'YYYY-MM-DD HH24:MI:SS'));",
-		"VALUES (3, 'Cyril', NULL);"} {
+		"VALUES (3, 'Cyril', NULL);",
+		"SET DEFINE OFF;\n\n-- DROP TABLE SQLCLI_TEST_IMPSCR PURGE;\n-- DELETE FROM SQLCLI_TEST_IMPSCR;\n\ncreate table",
+		"VALUES (3, 'Cyril', NULL);\n\nSELECT * FROM SQLCLI_TEST_IMPSCR;"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("script lacks %q:\n%s", want, text)
 		}
@@ -209,6 +211,9 @@ func TestUIImportScript(t *testing.T) {
 	press(m, key(tea.KeyF7)) // run the script
 	if m.res.err != "" {
 		t.Fatalf("running the script: %s", m.res.err)
+	}
+	if m.res.res == nil || len(m.res.res.Rows) != 3 || m.res.res.Columns[0] != "ID" { // the SELECT at the end shows the rows
+		t.Fatalf("the script's SELECT should show the 3 rows: %+v", m.res.res)
 	}
 	r, _ := m.conn.Execute(ctx, "select count(*), max(name) keep (dense_rank first order by id) from sqlcli_test_impscr", 1)
 	if r.Rows[0][0] != "3" || r.Rows[0][1] != "O'Brien & co" {

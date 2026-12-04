@@ -939,11 +939,13 @@ won't convert in red and how many rows won't. **Enter** imports, **D**
 deletes the table's existing rows first (after a question), **Esc** cancels.
 
 **S** writes the import as an **SQL script into a new SQL tab** instead of
-loading it: `SET DEFINE OFF;`, the `CREATE TABLE` (for a new table), then
-one `INSERT INTO … VALUES (…);` per row with the values as Oracle literals
-(numbers as they are, `TO_DATE` / `TO_TIMESTAMP`, `HEXTORAW`, long CLOBs in
-`TO_CLOB` pieces, strings quoted, NULL); rows that don't convert are
-comments with the reason. Nothing is run: edit the script, run it with F7,
+loading it: `SET DEFINE OFF;`, commented-out `-- DROP TABLE … PURGE;` and
+`-- DELETE FROM …;` lines (remove the `--` to start again), the `CREATE
+TABLE` (for a new table), one `INSERT INTO … VALUES (…);` per row with the
+values as Oracle literals (numbers as they are, `TO_DATE` / `TO_TIMESTAMP`,
+`HEXTORAW`, long CLOBs in `TO_CLOB` pieces, strings quoted, NULL), and at the
+end `SELECT * FROM …;` so running it shows the rows. Rows that don't convert
+are comments with the reason. Nothing is run: edit the script, run it with F7,
 or save it with ^K D (it offers `table.sql`).
 
 **A new table** gets a column per file column: the name from the header
