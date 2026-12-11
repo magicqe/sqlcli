@@ -318,7 +318,10 @@ connection, and is loaded again after `CREATE`, `DROP`, `ALTER` or `RENAME`
 | c | **compile** the object: `ALTER … COMPILE` for packages (spec and body), types, procedures, functions, triggers, views, materialized views, synonyms and Java sources (`ALTER JAVA CLASS … RESOLVE` for classes). The results pane says whether it compiled cleanly and lists the compilation errors (`LINE/COL message`, per spec and body); the tree is reloaded so `✗` marks follow. Compiling is DDL, so with an open transaction sqlcli asks first (it would be committed) |
 | Esc | back to the editor |
 
-A click selects, a double-click opens, the mouse wheel scrolls.
+A click selects, a double-click opens, the mouse wheel scrolls. Names too
+long for the tree are cut with `…`; while the tree has focus, the bottom line
+starts with the selected object's full name and type (`TABLE.COLUMN  type`
+for a column, `PACKAGE.MEMBER  function` for a member).
 
 **Filter.** / (or f) asks on the bottom line for a filter and the tree
 follows as you type: only objects whose name contains the text are shown

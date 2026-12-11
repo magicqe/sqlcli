@@ -1091,3 +1091,32 @@ func ddlLine(lines []string, j *sourceJump) (int, int) {
 	}
 	return row, len(l) - len([]rune(strings.TrimLeft(string(l), " \t")))
 }
+
+// treeSelectedName describes the selected node for the bottom line, with
+// its full name: an object and its type, TABLE.COLUMN and its type, or
+// PACKAGE.MEMBER and its kind; "" for a group or an empty tree.
+func (m *Model) treeSelectedName() string {
+	t := m.tree()
+	if t == nil {
+		return ""
+	}
+	n := t.selected()
+	switch {
+	case n == nil || n.name == "" && n.parent == nil: // a group
+		return ""
+	case n.name != "": // an object
+		s := treeGroupStyle.Render(n.name) + "  " + treeDimStyle.Render(strings.ToLower(n.objType))
+		if n.invalid {
+			s += " " + treeBadStyle.Render("INVALID")
+		}
+		return s
+	case n.objType == "EMPTY":
+		return ""
+	}
+	// a column or a package member
+	s := treeGroupStyle.Render(n.parent.name + "." + n.label)
+	if n.extra != "" {
+		s += "  " + treeDimStyle.Render(n.extra)
+	}
+	return s
+}

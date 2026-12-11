@@ -2269,7 +2269,13 @@ func (m *Model) bottomLine() string {
 	// the version sits at the right end; the hints give way first
 	ver := hintText.Render("sqlcli " + version.Version + " ")
 	room := max(m.w-ansi.StringWidth(ver), 0)
-	keys := ansi.Truncate(" "+strings.Join(parts, "  "), max(room-1, 0), "…")
+	lead := ""
+	if m.focus == focusTree { // the selected object in full: long names are cut in the tree
+		if name := m.treeSelectedName(); name != "" {
+			lead = " " + name + sepStyle.Render("  │")
+		}
+	}
+	keys := ansi.Truncate(lead+" "+strings.Join(parts, "  "), max(room-1, 0), "…")
 	return keys + strings.Repeat(" ", max(room-ansi.StringWidth(keys), 0)) + ver
 }
 

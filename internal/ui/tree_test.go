@@ -458,3 +458,49 @@ func TestParseImportCommand(t *testing.T) {
 		t.Fatal("IMPORT is a one-line command")
 	}
 }
+
+func TestTreeFullNameOnBottomLine(t *testing.T) {
+	m := treeModel(t)
+	long := "SQLCLI_A_VERY_LONG_TABLE_NAME_THAT_DOES_NOT_FIT_THE_TREE"
+	m.Update(treeObjectsMsg{conn: "ora", objs: []db.SchemaObject{
+		{Type: "TABLE", Name: long, Valid: true}, {Type: "PACKAGE", Name: "PKG", Valid: false},
+	}})
+	m.focus = focusTree
+	tr := m.tree()
+	bottom := func() string { return ansi.Strip(m.bottomLine()) }
+	tr.selectNode(tr.groups[0]) // a group: only the hints
+	if s := bottom(); !strings.HasPrefix(s, " Enter open") {
+		t.Fatalf("group: %q", s)
+	}
+	tr.groups[0].open = true
+	tbl := tr.groups[0].children[0]
+	tr.selectNode(tbl)
+	if !strings.Contains(screen(m), "▸ SQLCLI_A_VERY_LONG_TABLE_NAME_THA…") {
+		t.Fatalf("the tree should cut the name:\n%s", screen(m))
+	}
+	if s := bottom(); !strings.HasPrefix(s, " "+long+"  table  │ Enter open") {
+		t.Fatalf("object: %q", s)
+	}
+	tbl.open, tbl.loaded = true, true
+	tbl.children = []*treeNode{{label: "ID", extra: "NUMBER(5) NOT NULL", objType: "COLUMN", parent: tbl}}
+	tr.selectNode(tbl.children[0])
+	if s := bottom(); !strings.HasPrefix(s, " "+long+".ID  NUMBER(5) NOT NULL  │") {
+		t.Fatalf("column: %q", s)
+	}
+	tr.groups[1].open = true
+	pkg := tr.groups[1].children[0]
+	pkg.open, pkg.loaded = true, true
+	pkg.children = []*treeNode{{label: "F", extra: "function", objType: "MEMBER", parent: pkg}}
+	tr.selectNode(pkg)
+	if s := bottom(); !strings.HasPrefix(s, " PKG  package INVALID  │") {
+		t.Fatalf("invalid package: %q", s)
+	}
+	tr.selectNode(pkg.children[0])
+	if s := bottom(); !strings.HasPrefix(s, " PKG.F  function  │") {
+		t.Fatalf("member: %q", s)
+	}
+	m.focus = focusEditor // only while the tree has focus
+	if strings.Contains(bottom(), "PKG") {
+		t.Fatal("editor focus: no object name")
+	}
+}
