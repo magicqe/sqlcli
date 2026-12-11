@@ -517,6 +517,22 @@ func (e *Editor) InsertBlock(text string) {
 	e.scroll()
 }
 
+// ReplaceRange replaces the text from (r1, c1) up to (r2, c2) (exclusive)
+// with text in one undo step and puts the cursor at its start.
+func (e *Editor) ReplaceRange(r1, c1, r2, c2 int, text string) {
+	b, k := e.clamp(pos{r1, c1}), e.clamp(pos{r2, c2})
+	if k.less(b) {
+		b, k = k, b
+	}
+	e.pushUndo()
+	e.deleteRange(b, k)
+	e.insertAt(b, text)
+	e.hasMarkB, e.hasMarkK = false, false
+	e.cur, e.wantX = b, b.col
+	e.ghost = ""
+	e.scroll()
+}
+
 // DeleteBlock removes the block's text (one undo step) and the marks.
 func (e *Editor) DeleteBlock() {
 	b, k, ok := e.block()

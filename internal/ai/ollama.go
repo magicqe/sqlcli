@@ -123,6 +123,46 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 	return res.Response, nil
 }
 
+// Ask sends a chat question (system instructions and the question).
+func (o *Ollama) Ask(ctx context.Context, system, question string) (string, error) {
+	opt := o.options()
+	opt["temperature"], opt["num_predict"] = 0.1, 4096
+	delete(opt, "stop") // the FIM stops don't apply to chat
+	body := map[string]any{"model": o.model, "stream": false, "options": opt,
+		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": question}}}
+	if o.keepAlive != "" {
+		body["keep_alive"] = o.keepAlive
+	}
+	b, err := o.post(ctx, "/api/chat", body)
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(b, &res); err != nil {
+		return "", err
+	}
+	return stripThink(res.Message.Content), nil
+}
+
+// stripThink removes a <think>...</think> part some local models write.
+func stripThink(s string) string {
+	for {
+		i := strings.Index(s, "<think>")
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], "</think>")
+		if j < 0 {
+			return s[:i]
+		}
+		s = s[:i] + s[i+j+len("</think>"):]
+	}
+}
+
 // Warm loads the model (an empty prompt) so the first suggestion is fast.
 func (o *Ollama) Warm(ctx context.Context) error {
 	body := map[string]any{"model": o.model, "prompt": "", "stream": false, "options": o.options()}

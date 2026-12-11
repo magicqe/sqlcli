@@ -18,6 +18,7 @@ type fakeAI struct {
 	answer   string
 	external bool
 	reqs     []ai.Request
+	asks     []string
 }
 
 func (f *fakeAI) Complete(_ context.Context, r ai.Request) (string, error) {
@@ -27,6 +28,10 @@ func (f *fakeAI) Complete(_ context.Context, r ai.Request) (string, error) {
 func (f *fakeAI) Name() string               { return "gpu" }
 func (f *fakeAI) External() bool             { return f.external }
 func (f *fakeAI) Warm(context.Context) error { return nil }
+func (f *fakeAI) Ask(_ context.Context, system, q string) (string, error) {
+	f.asks = append(f.asks, system+"\n---\n"+q)
+	return f.answer, nil
+}
 
 func aiModel(answer string) (*Model, *fakeAI) {
 	m := mouseModel()
@@ -154,5 +159,63 @@ func TestAILabelColour(t *testing.T) {
 	m.aiWarmed(aiWarmMsg{use: "gpu", err: errors.New("no key")})
 	if m.aiState != -1 {
 		t.Fatal("warm-up error: red")
+	}
+}
+
+func TestAIFix(t *testing.T) {
+	clip := fakeClipboard(t)
+	m, f := aiModel("```sql\nselect customer_name\n  from orders;\n```\nWhy: CUSTMER_NAME is misspelled.")
+	// nothing failed yet
+	press(m, key(tea.KeyF6, tea.ModShift))
+	if !strings.Contains(m.status, "Nothing to fix") {
+		t.Fatalf("no failure: %q", m.status)
+	}
+	m.ed.SetText("select 1 from dual;\n\nselect custmer_name\n  from orders;")
+	failed := "select custmer_name\n  from orders;"
+	m.Update(execDoneMsg{tab: m.id, failStmt: failed, failErr: "ORA-00904: \"CUSTMER_NAME\": invalid identifier", err: errors.New("ORA-00904: \"CUSTMER_NAME\": invalid identifier")})
+	if !strings.Contains(m.status, "Shift-F6: fix with AI") {
+		t.Fatalf("hint after the error: %q", m.status)
+	}
+	press(m, key(tea.KeyF6, tea.ModShift))
+	if m.mode != modeAIFix || len(f.asks) != 1 || !strings.Contains(f.asks[0], "ORA-00904") || !strings.Contains(f.asks[0], failed) {
+		t.Fatalf("fix: mode %v asks %q status %q", m.mode, f.asks, m.status)
+	}
+	s := screen(m)
+	for _, want := range []string{"AI fix (gpu)", "ORA-00904", "Why: CUSTMER_NAME is misspelled.", "- select custmer_name", "+ select customer_name", "    from orders;"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("preview lacks %q:\n%s", want, s)
+		}
+	}
+	press(m, key('c'))
+	if (*clip)[len(*clip)-1] != "select customer_name\n  from orders;" {
+		t.Fatalf("copy: %q", *clip)
+	}
+	press(m, key(tea.KeyEnter))
+	if m.mode != modeNormal || m.ed.Text() != "select 1 from dual;\n\nselect customer_name\n  from orders;" || m.ed.CursorRow() != 2 {
+		t.Fatalf("replace: %q", m.ed.Text())
+	}
+	m.ed.HandleKey("ctrl+_", "")
+	if m.ed.Text() != "select 1 from dual;\n\nselect custmer_name\n  from orders;" {
+		t.Fatal("one undo step brings the old statement back")
+	}
+	// r replaces and runs (here: not connected)
+	press(m, key(tea.KeyF6, tea.ModShift))
+	press(m, key('r'))
+	if !strings.HasPrefix(m.status, "Not connected") || !strings.Contains(m.ed.Text(), "customer_name") {
+		t.Fatalf("replace and run: %q", m.status)
+	}
+	// the statement changed meanwhile: the fix goes to the cursor
+	m.fixStmt = "select gone from nowhere;"
+	m.ed.SetText("")
+	press(m, key(tea.KeyF6, tea.ModShift))
+	press(m, key(tea.KeyEnter))
+	if m.ed.Text() != "select customer_name\n  from orders;" || !strings.Contains(m.status, "inserted at the cursor") {
+		t.Fatalf("not found: %q %q", m.ed.Text(), m.status)
+	}
+	// AI off
+	m.aiProv = nil
+	press(m, key(tea.KeyF6, tea.ModShift))
+	if !strings.Contains(m.status, "AI is off") {
+		t.Fatalf("off: %q", m.status)
 	}
 }

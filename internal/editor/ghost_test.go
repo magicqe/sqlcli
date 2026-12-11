@@ -39,3 +39,16 @@ func TestGhost(t *testing.T) {
 		t.Fatalf("undo: %q", e.Text())
 	}
 }
+
+func TestReplaceRange(t *testing.T) {
+	e := New()
+	e.SetText("select 1;\nselect custmer_name\n  from orders;\nselect 3;")
+	e.ReplaceRange(1, 0, 2, 14, "select customer_name\n  from orders;")
+	if e.Text() != "select 1;\nselect customer_name\n  from orders;\nselect 3;" || e.CursorRow() != 1 || e.CursorCol() != 0 {
+		t.Fatalf("replace: %q at %d,%d", e.Text(), e.CursorRow(), e.CursorCol())
+	}
+	e.HandleKey("ctrl+_", "")
+	if e.Text() != "select 1;\nselect custmer_name\n  from orders;\nselect 3;" {
+		t.Fatalf("undo: %q", e.Text())
+	}
+}

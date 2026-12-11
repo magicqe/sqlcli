@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+
 	"sqlcli/internal/ai"
 	"sqlcli/internal/config"
 )
@@ -42,5 +44,39 @@ func TestUIAIWithOllama(t *testing.T) {
 	t.Logf("%.2fs: %q", time.Since(start).Seconds(), got)
 	if err != nil || !strings.Contains(strings.ToLower(got), "order_total") {
 		t.Fatalf("the suggestion should use ORDER_TOTAL from the schema: %q %v", got, err)
+	}
+}
+
+// Shift-F6 with the real local model: a misspelled column is fixed and runs.
+func TestUIAIFixWithOllama(t *testing.T) {
+	model := os.Getenv("SQLCLI_TEST_OLLAMA")
+	if model == "" {
+		t.Skip("SQLCLI_TEST_OLLAMA not set")
+	}
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	m.conn.Execute(ctx, "drop table sqlcli_test_ai_fix purge", 1)
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_ai_fix purge", 1)
+	run(m, "create table sqlcli_test_ai_fix (order_id number, customer_name varchar2(100), order_total number)")
+	p, _ := ai.New(config.AI{GPU: config.AILocal{Endpoint: "http://localhost:11434", Model: model, KeepAlive: "10m"}}, "gpu")
+	m.aiProv, m.aiUse, m.aiSchema = p, "gpu", ai.NewSchemaCache()
+	m.cfg.AI.MaxTables = 30
+
+	run(m, "select custmer_name, sum(order_totl) from sqlcli_test_ai_fix group by custmer_name;")
+	if m.fixStmt == "" || !strings.Contains(m.fixErr, "ORA-00904") {
+		t.Fatalf("the failure should be recorded: %q %q", m.fixStmt, m.fixErr)
+	}
+	start := time.Now()
+	press(m, key(tea.KeyF6, tea.ModShift))
+	if m.mode != modeAIFix {
+		t.Fatalf("no fix preview: %q", m.status)
+	}
+	t.Logf("%.1fs: %q / why: %q", time.Since(start).Seconds(), m.fix.code, m.fix.why)
+	if c := strings.ToLower(m.fix.code); !strings.Contains(c, "customer_name") || !strings.Contains(c, "order_total") {
+		t.Fatalf("the fix should use the real column names: %q", m.fix.code)
+	}
+	press(m, key('r')) // replace and run
+	if m.res.err != "" || m.res.res == nil || m.fixStmt != "" {
+		t.Fatalf("the fixed statement should run: err %q", m.res.err)
 	}
 }

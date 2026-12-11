@@ -164,3 +164,56 @@ func TestClaude(t *testing.T) {
 		t.Fatalf("no key: %v", err)
 	}
 }
+
+func TestParseFixAndDiff(t *testing.T) {
+	code, why := ParseFix("Here is the fix:\n```sql\nselect customer_name\n  from orders;\n```\n**Why:** CUSTMER_NAME is misspelled.\n")
+	if code != "select customer_name\n  from orders;" || why != "CUSTMER_NAME is misspelled." {
+		t.Fatalf("fenced: %q / %q", code, why)
+	}
+	code, why = ParseFix("select 1 from dual\nWhy: missing FROM")
+	if code != "select 1 from dual" || why != "missing FROM" {
+		t.Fatalf("plain: %q / %q", code, why)
+	}
+	if code, _ := ParseFix("```\ncreate procedure p as begin null; end;\n/\n```"); code != "create procedure p as begin null; end;" {
+		t.Fatalf("slash: %q", code)
+	}
+	d := LineDiff("select custmer_name\n  from orders", "select customer_name\n  from orders")
+	if len(d) != 3 || d[0].Op != '-' || d[1].Op != '+' || d[2] != (DiffLine{' ', "  from orders"}) {
+		t.Fatalf("diff: %+v", d)
+	}
+}
+
+func TestAsk(t *testing.T) {
+	var chat map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/chat" {
+			json.NewDecoder(r.Body).Decode(&chat)
+			json.NewEncoder(w).Encode(map[string]any{"message": map[string]any{"content": "<think>hmm</think>```sql\nselect 1 from dual\n```\nWhy: x"}})
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		chat = body
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	p, _ := New(config.AI{CPU: config.AILocal{Endpoint: srv.URL, Model: "qwen3-coder:30b"}}, "cpu")
+	code, why, err := Fix(context.Background(), p, "select 1", "ORA-00923: FROM keyword not found", "TABLE X (A NUMBER)")
+	if err != nil || code != "select 1 from dual" || why != "x" {
+		t.Fatalf("ollama fix: %q %q %v", code, why, err)
+	}
+	msgs := chat["messages"].([]any)
+	sys := msgs[0].(map[string]any)["content"].(string)
+	q := msgs[1].(map[string]any)["content"].(string)
+	if !strings.Contains(sys, "Schema:\nTABLE X (A NUMBER)") || q != "Error:\nORA-00923: FROM keyword not found\n\nStatement:\nselect 1" ||
+		chat["options"].(map[string]any)["num_gpu"] != float64(0) {
+		t.Fatalf("chat request: %v", chat)
+	}
+	os.Setenv("ANTHROPIC_API_KEY", "k")
+	defer os.Unsetenv("ANTHROPIC_API_KEY")
+	c, _ := New(config.AI{Claude: config.AIClaude{BaseURL: srv.URL, FixEffort: "high", Settings: "/nonexistent"}}, "claude")
+	if out, err := c.Ask(context.Background(), "sys", "q"); err != nil || out != "ok" || chat["output_config"].(map[string]any)["effort"] != "high" {
+		t.Fatalf("claude ask: %q %v %v", out, err, chat["output_config"])
+	}
+}

@@ -28,6 +28,8 @@ type Provider interface {
 	External() bool
 	// Warm loads the model ahead of the first request (local models).
 	Warm(ctx context.Context) error
+	// Ask sends a question with system instructions and returns the answer.
+	Ask(ctx context.Context, system, question string) (string, error)
 }
 
 // New makes the provider of a profile ("gpu", "cpu", "claude"); "off" and

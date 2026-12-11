@@ -24,8 +24,9 @@ import (
 type Claude struct {
 	client    anthropic.Client
 	model     string
-	effort    anthropic.BetaOutputConfigEffort
-	fallbacks atomic.Bool // server-side refusal fallbacks (off once the proxy rejects them)
+	effort    anthropic.BetaOutputConfigEffort // inline completion
+	fixEffort anthropic.BetaOutputConfigEffort // questions (fixing errors, generating SQL)
+	fallbacks atomic.Bool                      // server-side refusal fallbacks (off once the proxy rejects them)
 }
 
 // settingsEnv reads the "env" block of a Claude Code settings.json.
@@ -87,7 +88,11 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if effort == "" {
 		effort = anthropic.BetaOutputConfigEffortLow
 	}
-	cl := &Claude{client: anthropic.NewClient(opts...), model: model, effort: effort}
+	fixEffort := anthropic.BetaOutputConfigEffort(c.FixEffort)
+	if fixEffort == "" {
+		fixEffort = anthropic.BetaOutputConfigEffortMedium
+	}
+	cl := &Claude{client: anthropic.NewClient(opts...), model: model, effort: effort, fixEffort: fixEffort}
 	cl.fallbacks.Store(true)
 	return cl, nil
 }
@@ -109,13 +114,29 @@ func (c *Claude) Complete(ctx context.Context, r Request) (string, error) {
 	if r.Schema != "" {
 		system = append(system, anthropic.BetaTextBlockParam{Text: "Schema:\n" + r.Schema, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()})
 	}
-	params := anthropic.BetaMessageNewParams{
+	return c.send(ctx, anthropic.BetaMessageNewParams{
 		Model:        c.model,
 		MaxTokens:    4096,
 		System:       system,
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: c.effort},
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(r.Prefix + "<CURSOR>" + r.Suffix))},
-	}
+	})
+}
+
+// Ask sends a question (fixing an error, generating SQL) at fix_effort.
+func (c *Claude) Ask(ctx context.Context, system, question string) (string, error) {
+	return c.send(ctx, anthropic.BetaMessageNewParams{
+		Model:        c.model,
+		MaxTokens:    16000,
+		System:       []anthropic.BetaTextBlockParam{{Text: system, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()}},
+		OutputConfig: anthropic.BetaOutputConfigParam{Effort: c.fixEffort},
+		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(question))},
+	})
+}
+
+// send sends a request (with refusal fallbacks while the proxy takes them)
+// and returns the text of the answer ("" for a refusal).
+func (c *Claude) send(ctx context.Context, params anthropic.BetaMessageNewParams) (string, error) {
 	if c.fallbacks.Load() { // a refused request is answered by a fallback model in the same call
 		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
 		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}

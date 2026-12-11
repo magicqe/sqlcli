@@ -8,6 +8,7 @@ All notable changes to sqlcli. The format follows
 ### Added
 
 - **AI completion**: ghost-text suggestions while typing (Tab accepts, Esc drops) from a local model through Ollama on the GPU or CPU, or from Claude (API key and proxy address from the environment or Claude Code's `settings.json`); schema context (names, columns, foreign keys) per connection; `AI gpu|cpu|claude|off` switches; `[ai]` settings with a metadata policy and per-connection switches.
+- **AI fix** (Shift-F6): after an error or compilation errors the AI corrects the statement; a preview shows the reason and a line diff; Enter replaces it in the editor, `r` replaces and runs it, `c` copies it.
 
 ## [0.2] - 2026-12-11
 

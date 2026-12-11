@@ -54,6 +54,7 @@ const (
 	modeText    // the text editor panel (CLOB values)
 	modeReplace // search and replace: asking at each match
 	modeImport  // the import preview (tree Shift-I)
+	modeAIFix   // the AI fix preview (Shift-F6)
 )
 
 type prompt struct {
@@ -101,6 +102,8 @@ type tab struct {
 	spool        *spooler       // SPOOL file of this tab
 	pendingRow   int            // row to select once enough rows are fetched
 	runOnConnect bool           // run the SQL panel's text once the tab is connected (tree s / e)
+	fixStmt      string         // the last statement that failed, for the AI fix (Shift-F6)
+	fixErr       string         // its error
 	connectNote  string         // status message to show once the tab is connected (replaces "Connected to")
 	explaining   bool           // the running script is an explain plan (Shift-F5)
 	hasPending   bool
@@ -178,6 +181,7 @@ type Model struct {
 	aiState      int             // 0 not known yet, 1 the last warm-up / request succeeded, -1 it failed
 	aiBackoff    time.Time       // after an error, no requests until then
 	aiSchema     *ai.SchemaCache // schema descriptions per connection
+	fix          *fixState       // the AI fix preview, in modeAIFix
 	startSession string          // session to load at start (-s)
 	exitMsg      string          // shown after the program ends
 
@@ -381,6 +385,8 @@ type execDoneMsg struct {
 	err      error
 	elapsed  time.Duration
 	aiUse    string // the AI command chose this profile
+	failStmt string // the statement that failed (or compiled with errors), for the AI fix
+	failErr  string // its error
 }
 
 type fetchMsg struct {
@@ -623,6 +629,7 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 					for _, e := range res.Errors {
 						out.compile = append(out.compile, "  "+e)
 					}
+					out.failStmt, out.failErr = s, res.Message+"\n"+strings.Join(res.Errors, "\n") // for Shift-F6
 				}
 			}
 			e := history.Entry{Connection: conn.Name, SQL: db.Normalize(s), ExecutedAt: t0,
@@ -638,6 +645,7 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 				_ = hist.Add(e)
 			}
 			if err != nil {
+				out.failStmt, out.failErr = s, db.CleanError(err) // for Shift-F6
 				spool.write(db.CleanError(err))
 				spool.write("")
 				if many {
@@ -965,6 +973,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.aiSuggested(msg)
 		return m, nil
 
+	case aiFixMsg:
+		return m, m.onTab(msg.tab, func() tea.Cmd { m.aiFixed(msg); return nil })
+
 	case aiWarmMsg:
 		m.aiWarmed(msg)
 		return m, nil
@@ -1100,6 +1111,12 @@ func (m *Model) execDone(msg execDoneMsg) (cmd tea.Cmd) {
 	m.running = false
 	m.cancel = nil
 	m.recordRun(msg)
+	m.fixStmt, m.fixErr = msg.failStmt, msg.failErr // what Shift-F6 fixes ("" after a clean run)
+	defer func() {
+		if msg.failStmt != "" && m.aiProv != nil && m.status != "" {
+			m.status += "   " + m.keyLabel("ai_fix") + ": fix with AI"
+		}
+	}()
 	if msg.aiUse != "" { // the AI command switched the profile
 		aiCmd := m.setAI(msg.aiUse)
 		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
@@ -1260,6 +1277,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.updateReplace(key)
 	case modeImport:
 		return m.updateImport(key)
+	case modeAIFix:
+		return m.updateAIFix(key)
 	case modeHelp:
 		if !m.scrollHelp(key) {
 			m.mode = modeNormal
@@ -1349,6 +1368,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.execute(m.currentStatements())
 	case "shift+f5": // explain plan of the statement at the cursor
 		return m.explain()
+	case "shift+f6": // the AI fixes the statement that failed last
+		return m.aiFix()
 	case "f7":
 		return m.execute(db.SplitStatements(m.ed.Text()))
 	case "f6":
@@ -2209,6 +2230,9 @@ func (m *Model) View() tea.View {
 	case modeImport:
 		v.SetContent(m.importView())
 		return v
+	case modeAIFix:
+		v.SetContent(m.aiFixView())
+		return v
 	case modePrompt:
 		if m.prompt.back == modeText && m.text != nil { // a question from the text panel: over it
 			v.SetContent(m.textView())
@@ -2768,6 +2792,7 @@ const helpText = `
 
  COMPLETION  opens while typing (2 letters, or after '.') · Ctrl-Space opens it · ↑↓ choose · Tab/Enter insert · Esc close
  AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
+             Shift-F6 after an error: the AI fixes the statement (preview: Enter replace, r replace and run)
 
  F5 runs the one statement the cursor is in. Statements end with ';', a blank line, or a '/' line.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.

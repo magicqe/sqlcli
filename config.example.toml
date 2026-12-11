@@ -53,7 +53,8 @@
   model = "claude-opus-5-5"
   # base_url = "https://keystone.example/v1"   # else ANTHROPIC_BASE_URL
   settings = "~/.claude/settings.json"         # its "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
-  effort = "low"            # low = fastest
+  effort = "low"            # inline completion: low = fastest
+  fix_effort = "medium"     # fixing errors: more thought
   auth_header = "bearer"    # or "x-api-key" for proxies that want it
 
 [import]
@@ -82,6 +83,7 @@
   sql = "f4"                                # show / hide the SQL panel
   run = ["f5", "ctrl+enter", "alt+enter"]   # run the statement at the cursor (or the block)
   explain = "shift+f5"                      # explain plan of the statement at the cursor
+  ai_fix = "shift+f6"                       # AI fixes the statement that failed
   history = "f6"                            # SQL history
   run_all = "f7"                            # run the whole SQL panel
   rollback = "f8"                           # rollback

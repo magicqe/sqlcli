@@ -115,11 +115,12 @@ type AILocal struct {
 
 // AIClaude is Claude through the Messages API (directly or a proxy).
 type AIClaude struct {
-	Model    string `toml:"model"`
-	BaseURL  string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
-	Settings string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
-	Effort   string `toml:"effort"`             // low (fast) ... high
-	Auth     string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
+	Model     string `toml:"model"`
+	BaseURL   string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
+	Settings  string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
+	Effort    string `toml:"effort"`             // inline completion: low (fast) ... high
+	FixEffort string `toml:"fix_effort"`         // fixing errors and generating SQL
+	Auth      string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
 }
 
 // Import configures loading files into tables (tree Shift-I, IMPORT).
@@ -165,7 +166,7 @@ func Default() *Config {
 		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
 			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
 			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
-			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low"}},
+			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium"}},
 	}
 }
 
@@ -331,6 +332,13 @@ func (a *AI) check() error {
 	case "bearer", "x-api-key":
 	default:
 		return fmt.Errorf("claude.auth_header %q: use \"bearer\" or \"x-api-key\"", a.Claude.Auth)
+	}
+	switch a.Claude.FixEffort {
+	case "":
+		a.Claude.FixEffort = "medium"
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("claude.fix_effort %q: use low, medium, high, xhigh or max", a.Claude.FixEffort)
 	}
 	switch a.Claude.Effort {
 	case "":

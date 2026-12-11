@@ -555,6 +555,18 @@ key in that header instead of `Authorization: Bearer` for proxies that want
 it. Refusal fallbacks are on (a refused request is answered by a fallback
 model in the same call); if the proxy rejects them sqlcli continues without.
 
+**Fixing errors (Shift-F6).** After a statement fails — an Oracle error, or
+a PL/SQL unit created with compilation errors — the status line adds
+`Shift-F6: fix with AI`. Shift-F6 sends the statement, the error and the
+schema description to the AI profile in use; its answer opens in a preview
+with the error, the reason (`Why: …`) and the change as a line diff (`-`
+removed in red, `+` added in green). **Enter** replaces the statement in the
+editor (one ^_ undoes it), **r** replaces it and runs it, **c** copies the
+fix, **Esc** leaves the editor as it is. If the statement isn't in the
+editor any more (edited, or `&variables` were substituted), the fix is
+inserted at the cursor. Claude answers at `fix_effort` (default `medium`).
+The key can be changed (`ai_fix` in `[keys]`).
+
 **Metadata policy.** Local profiles always get the schema description. For
 Claude it is sent only with `send_metadata = true` (the default); a
 connection can opt out with `ai_send_metadata = false`, or switch AI off with
@@ -1252,6 +1264,7 @@ changed.
 | `sql` | `f4` | show / hide the SQL panel |
 | `run` | `f5`, `ctrl+enter`, `alt+enter` | run the statement at the cursor (or the block) |
 | `explain` | `shift+f5` | explain plan of the statement at the cursor |
+| `ai_fix` | `shift+f6` | AI fixes the statement that failed |
 | `history` | `f6` | SQL history |
 | `run_all` | `f7` | run the whole SQL panel |
 | `rollback` | `f8` | rollback |
