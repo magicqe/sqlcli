@@ -1092,7 +1092,7 @@ func ddlLine(lines []string, j *sourceJump) (int, int) {
 	return row, len(l) - len([]rune(strings.TrimLeft(string(l), " \t")))
 }
 
-// treeSelectedName describes the selected node for the bottom line, with
+// treeSelectedName describes the selected node for the status line, with
 // its full name: an object and its type, TABLE.COLUMN and its type, or
 // PACKAGE.MEMBER and its kind; "" for a group or an empty tree.
 func (m *Model) treeSelectedName() string {
@@ -1102,21 +1102,18 @@ func (m *Model) treeSelectedName() string {
 	}
 	n := t.selected()
 	switch {
-	case n == nil || n.name == "" && n.parent == nil: // a group
+	case n == nil || n.name == "" && n.parent == nil, n.objType == "EMPTY": // a group, "(none)"
 		return ""
 	case n.name != "": // an object
-		s := treeGroupStyle.Render(n.name) + "  " + treeDimStyle.Render(strings.ToLower(n.objType))
+		s := n.name + "  " + strings.ToLower(n.objType)
 		if n.invalid {
-			s += " " + treeBadStyle.Render("INVALID")
+			s += "  INVALID"
 		}
 		return s
-	case n.objType == "EMPTY":
-		return ""
 	}
-	// a column or a package member
-	s := treeGroupStyle.Render(n.parent.name + "." + n.label)
+	s := n.parent.name + "." + n.label // a column or a package member
 	if n.extra != "" {
-		s += "  " + treeDimStyle.Render(n.extra)
+		s += "  " + n.extra
 	}
 	return s
 }

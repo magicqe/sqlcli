@@ -459,17 +459,18 @@ func TestParseImportCommand(t *testing.T) {
 	}
 }
 
-func TestTreeFullNameOnBottomLine(t *testing.T) {
+func TestTreeFullNameOnStatusLine(t *testing.T) {
 	m := treeModel(t)
 	long := "SQLCLI_A_VERY_LONG_TABLE_NAME_THAT_DOES_NOT_FIT_THE_TREE"
 	m.Update(treeObjectsMsg{conn: "ora", objs: []db.SchemaObject{
 		{Type: "TABLE", Name: long, Valid: true}, {Type: "PACKAGE", Name: "PKG", Valid: false},
 	}})
 	m.focus = focusTree
+	m.status = "Object filter removed"
 	tr := m.tree()
-	bottom := func() string { return ansi.Strip(m.bottomLine()) }
-	tr.selectNode(tr.groups[0]) // a group: only the hints
-	if s := bottom(); !strings.HasPrefix(s, " Enter open") {
+	status := func() string { return ansi.Strip(m.statusLine()) }
+	tr.selectNode(tr.groups[0]) // a group: the editor position, as before
+	if s := status(); !strings.Contains(s, "│ Ln 1, Col 1 │") {
 		t.Fatalf("group: %q", s)
 	}
 	tr.groups[0].open = true
@@ -478,13 +479,16 @@ func TestTreeFullNameOnBottomLine(t *testing.T) {
 	if !strings.Contains(screen(m), "▸ SQLCLI_A_VERY_LONG_TABLE_NAME_THA…") {
 		t.Fatalf("the tree should cut the name:\n%s", screen(m))
 	}
-	if s := bottom(); !strings.HasPrefix(s, " "+long+"  table  │ Enter open") {
+	if s := status(); !strings.Contains(s, "│ "+long+"  table │ Object filter removed") {
 		t.Fatalf("object: %q", s)
+	}
+	if s := ansi.Strip(m.bottomLine()); !strings.HasPrefix(s, " Enter open") {
+		t.Fatalf("the bottom line keeps the hints only: %q", s)
 	}
 	tbl.open, tbl.loaded = true, true
 	tbl.children = []*treeNode{{label: "ID", extra: "NUMBER(5) NOT NULL", objType: "COLUMN", parent: tbl}}
 	tr.selectNode(tbl.children[0])
-	if s := bottom(); !strings.HasPrefix(s, " "+long+".ID  NUMBER(5) NOT NULL  │") {
+	if s := status(); !strings.Contains(s, "│ "+long+".ID  NUMBER(5) NOT NULL │") {
 		t.Fatalf("column: %q", s)
 	}
 	tr.groups[1].open = true
@@ -492,15 +496,15 @@ func TestTreeFullNameOnBottomLine(t *testing.T) {
 	pkg.open, pkg.loaded = true, true
 	pkg.children = []*treeNode{{label: "F", extra: "function", objType: "MEMBER", parent: pkg}}
 	tr.selectNode(pkg)
-	if s := bottom(); !strings.HasPrefix(s, " PKG  package INVALID  │") {
+	if s := status(); !strings.Contains(s, "│ PKG  package  INVALID │") {
 		t.Fatalf("invalid package: %q", s)
 	}
 	tr.selectNode(pkg.children[0])
-	if s := bottom(); !strings.HasPrefix(s, " PKG.F  function  │") {
+	if s := status(); !strings.Contains(s, "│ PKG.F  function │") {
 		t.Fatalf("member: %q", s)
 	}
 	m.focus = focusEditor // only while the tree has focus
-	if strings.Contains(bottom(), "PKG") {
-		t.Fatal("editor focus: no object name")
+	if s := status(); strings.Contains(s, "PKG") || !strings.Contains(s, "Ln 1, Col 1") {
+		t.Fatalf("editor focus: %q", s)
 	}
 }
