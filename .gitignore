@@ -1,3 +1,7 @@
 /sqlcli
 test.env
+c.sh
+result.*
+*.sql
+test_csv.txt
 /sqlcli.exe
