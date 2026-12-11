@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -120,5 +121,38 @@ func TestAICommandAndMetadata(t *testing.T) {
 	press(m, key(tea.KeyF5))
 	if m.aiProv != nil || m.aiUse != "off" || m.aiLabel() != "" || !strings.Contains(m.status, "AI profile: off") {
 		t.Fatalf("AI off: %v %q", m.aiProv, m.aiUse)
+	}
+}
+
+func TestAILabelColour(t *testing.T) {
+	m, f := aiModel("1")
+	label := func() string { return m.statusLine() }
+	if strings.Contains(label(), "38;5;114") || strings.Contains(label(), "38;5;203") {
+		t.Fatal("not known yet: neutral")
+	}
+	m.ed.SetText("select ")
+	m.ed.SetCursor(0, 7)
+	typeText(m, "x") // the fake answers
+	if m.aiState != 1 || !strings.Contains(label(), "38;5;114") {
+		t.Fatalf("answered: state %d\n%q", m.aiState, label())
+	}
+	m.aiSuggested(aiSuggestMsg{seq: m.aiSeq, err: errors.New("connection refused")})
+	if m.aiState != -1 || !strings.Contains(label(), "38;5;203") {
+		t.Fatalf("failed: state %d", m.aiState)
+	}
+	// a local model's warm-up turns it green; Claude's (no request) leaves it as it is
+	m.aiState = 0
+	m.aiWarmed(aiWarmMsg{use: "gpu"})
+	if m.aiState != 1 {
+		t.Fatal("local warm-up: green")
+	}
+	f.external, m.aiState = true, 0
+	m.aiWarmed(aiWarmMsg{use: "gpu"})
+	if m.aiState != 0 {
+		t.Fatal("external: no warm-up request, still neutral")
+	}
+	m.aiWarmed(aiWarmMsg{use: "gpu", err: errors.New("no key")})
+	if m.aiState != -1 {
+		t.Fatal("warm-up error: red")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"sqlcli/internal/ai"
 	"sqlcli/internal/db"
@@ -48,7 +49,7 @@ func (m *Model) setAI(use string) tea.Cmd {
 		m.setStatus("AI: "+err.Error(), true)
 		return nil
 	}
-	m.aiProv, m.aiUse, m.aiBackoff = p, use, time.Time{}
+	m.aiProv, m.aiUse, m.aiBackoff, m.aiState = p, use, time.Time{}, 0
 	if m.aiSchema == nil {
 		m.aiSchema = ai.NewSchemaCache()
 	}
@@ -63,8 +64,14 @@ func (m *Model) setAI(use string) tea.Cmd {
 }
 
 func (m *Model) aiWarmed(msg aiWarmMsg) {
-	if msg.err != nil && msg.use == m.aiUse {
+	if msg.use != m.aiUse || m.aiProv == nil {
+		return
+	}
+	if msg.err != nil {
+		m.aiState = -1
 		m.setStatus(fmt.Sprintf("AI %s: %s", msg.use, msg.err), true)
+	} else if !m.aiProv.External() { // a local model answered the warm-up
+		m.aiState = 1
 	}
 }
 
@@ -161,11 +168,13 @@ func (m *Model) aiSuggested(msg aiSuggestMsg) {
 	m.aiPending, m.aiCancel = false, nil
 	if msg.err != nil {
 		if !errors.Is(msg.err, context.Canceled) {
+			m.aiState = -1
 			m.setStatus(fmt.Sprintf("AI %s: %s (retrying in 30 s)", m.aiUse, firstLine(db.CleanError(msg.err))), true)
 			m.aiBackoff = time.Now().Add(30 * time.Second)
 		}
 		return
 	}
+	m.aiState = 1 // the provider answered
 	if msg.tab != m.id || m.ed.Text() != msg.snapshot || msg.text == "" || m.ed.PopupOpen() {
 		return
 	}
@@ -192,6 +201,22 @@ func (m *Model) aiLabel() string {
 		l += "…"
 	}
 	return l
+}
+
+var (
+	aiOKStyle   = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("114")).Bold(true) // green
+	aiFailStyle = lipgloss.NewStyle().Background(lipgloss.Color("236")).Foreground(lipgloss.Color("203")).Bold(true) // red
+)
+
+// aiStyle colours the status line's AI label by the connection state.
+func (m *Model) aiStyle() lipgloss.Style {
+	switch m.aiState {
+	case 1:
+		return aiOKStyle
+	case -1:
+		return aiFailStyle
+	}
+	return statusStyle
 }
 
 // ---- AI command in the SQL panel ----

@@ -175,6 +175,7 @@ type Model struct {
 	aiSeq        int                // counts edits: an answer for older text is dropped
 	aiCancel     context.CancelFunc // the pending request
 	aiPending    bool
+	aiState      int             // 0 not known yet, 1 the last warm-up / request succeeded, -1 it failed
 	aiBackoff    time.Time       // after an error, no requests until then
 	aiSchema     *ai.SchemaCache // schema descriptions per connection
 	startSession string          // session to load at start (-s)
@@ -2296,8 +2297,9 @@ func (m *Model) statusLine() string {
 		conn = m.conn.Name
 	}
 	left := " " + conn
-	if l := m.aiLabel(); l != "" {
-		left += "  " + l
+	aiPart := ""
+	if l := m.aiLabel(); l != "" { // green: the AI answers; red: it failed
+		aiPart = statusStyle.Render(" ") + m.aiStyle().Render(" "+l+" ")
 	}
 	tx := ""
 	if m.conn != nil && m.conn.InTransaction() {
@@ -2327,7 +2329,7 @@ func (m *Model) statusLine() string {
 	if m.statusErr && !m.running {
 		st = statusErr
 	}
-	head := statusStyle.Render(left+" ") + tx + statusStyle.Render(" │"+pos+"│ ")
+	head := statusStyle.Render(left+" ") + aiPart + tx + statusStyle.Render(" │"+pos+"│ ")
 	rest := max(m.w-ansi.StringWidth(head), 0)
 	msg = ansi.Truncate(msg, rest, "…")
 	return head + st.Render(msg+strings.Repeat(" ", max(rest-ansi.StringWidth(msg), 0)))

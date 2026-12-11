@@ -529,7 +529,9 @@ after DDL.
 Three profiles, chosen with `[ai] use` or at runtime with **`AI gpu`**,
 **`AI cpu`**, **`AI claude`** or **`AI off`** in the SQL panel (`AI` alone
 shows the current one); the status line shows it (`AI gpu`, with `…` while a
-suggestion is on its way):
+suggestion is on its way) in **green** once the model has answered (a local
+model when it is loaded, Claude after the first suggestion) and in **red**
+after an error:
 
 | Profile | Runs |
 |---|---|
