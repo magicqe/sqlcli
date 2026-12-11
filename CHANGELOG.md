@@ -5,6 +5,8 @@ All notable changes to sqlcli. The format follows
 
 ## [Unreleased]
 
+## [0.2] - 2026-12-11
+
 ### Added
 
 - **Import** of CSV, TSV, XLSX and JSON files into an existing table or a new one (types guessed): Shift-I in the object tree with a preview, or `IMPORT 'file' INTO table [DELETE] [SHEET 'name']`; batches in the tab's transaction; bad rows skipped into `file.bad`; `[import]` settings. In the preview, `S` writes the `CREATE TABLE` and `INSERT` statements into a new SQL tab instead.
@@ -84,5 +86,6 @@ First version.
   - Connections panel (F2); mouse support.
 - **Documentation**: manual (`MANUAL.md`, `manual.html`).
 
-[Unreleased]: https://github.com/magicqe/sqlcli/compare/v0.1...HEAD
+[Unreleased]: https://github.com/magicqe/sqlcli/compare/v0.2...HEAD
+[0.2]: https://github.com/magicqe/sqlcli/compare/v0.1...v0.2
 [0.1]: https://github.com/magicqe/sqlcli/releases/tag/v0.1

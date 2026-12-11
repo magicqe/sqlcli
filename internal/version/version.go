@@ -2,4 +2,4 @@
 package version
 
 // Version is the sqlcli release. Keep it in step with the git tag (v<Version>).
-const Version = "0.1"
+const Version = "0.2"

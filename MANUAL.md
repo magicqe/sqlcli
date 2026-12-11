@@ -75,7 +75,7 @@ sqlcli -s "daily reports"   # start with a saved session (all its SQL tabs)
 | `-config PATH` | Configuration file to use. Default: `~/.config/sqlcli/config.toml`. |
 | `-l` | List the saved sessions (name, time saved, number of tabs, connections) and exit. |
 | `-s NAME` | Start with the saved session `NAME`: its tabs, their SQL and connections (see [Sessions](#sessions-f10)). The connections panel and object tree are shown as usual (`ui.show_connections`). sqlcli exits with an error if no such session exists. Can't be combined with `-c`. |
-| `-version` | Print the version (`sqlcli 0.1`) and exit. |
+| `-version` | Print the version (`sqlcli 0.2`) and exit. |
 
 On first start, if the configuration file does not exist, sqlcli creates it
 with default settings and an `example` connection.
@@ -98,7 +98,7 @@ transaction is open, sqlcli asks for confirmation and then rolls it back.
 │                ││ 2 │ 2 │ row 2                                   │
 ╰────────────────╯╰─────────────────────────────────────────────────╯
  ora  TX  │ Ln 2, Col 7 │ 25 row(s) selected.
- F1 help  F2 conns  F3 results  F4 sql  F5 run  F6 history  F7 run all  F8 rollback  F9 commit  F10 sessions …   sqlcli 0.1
+ F1 help  F2 conns  F3 results  F4 sql  F5 run  F6 history  F7 run all  F8 rollback  F9 commit  F10 sessions …   sqlcli 0.2
 ```
 
 * **Tab bar** (top, only with two or more tabs): one entry per SQL tab,
