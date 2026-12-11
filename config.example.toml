@@ -84,6 +84,7 @@
   run = ["f5", "ctrl+enter", "alt+enter"]   # run the statement at the cursor (or the block)
   explain = "shift+f5"                      # explain plan of the statement at the cursor
   ai_fix = "shift+f6"                       # AI fixes the statement that failed
+  ai_generate = "shift+f7"                  # AI writes SQL for the -- comment at the cursor
   history = "f6"                            # SQL history
   run_all = "f7"                            # run the whole SQL panel
   rollback = "f8"                           # rollback

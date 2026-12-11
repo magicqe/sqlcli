@@ -567,6 +567,23 @@ editor any more (edited, or `&variables` were substituted), the fix is
 inserted at the cursor. Claude answers at `fix_effort` (default `medium`).
 The key can be changed (`ai_fix` in `[keys]`).
 
+**Writing SQL (Shift-F7).** Write what you need as a comment —
+`-- the 5 customers with the highest total of their orders` (several `--`
+lines in a row count as one request) — and press Shift-F7 on it; elsewhere
+Shift-F7 asks for the request on the bottom line. The AI gets the request,
+the SQL panel's text for context, and the schema: all object names, plus the
+columns and foreign keys of the tables whose names match words of the
+request (`customers` finds `CUSTOMERS` and `SHOP_CUSTOMER`), of the tables
+the panel already uses, and of the tables their foreign keys point to — so
+it can write the joins. Oracle then **parses** each generated query or DML
+statement (`DBMS_SQL.PARSE`: names, types and privileges are checked,
+nothing runs). The preview shows the SQL and `✓ Oracle parsed it` or
+`✗ Oracle rejected it: ORA-…`. **Enter** inserts it below the comment (at
+the cursor for a typed request; one ^_ undoes it), **r** inserts and runs
+it, **c** copies it, **f** (after a rejection) inserts it and asks the AI
+to fix it with Oracle's error (the Shift-F6 preview), **Esc** drops it. The
+key can be changed (`ai_generate` in `[keys]`).
+
 **Metadata policy.** Local profiles always get the schema description. For
 Claude it is sent only with `send_metadata = true` (the default); a
 connection can opt out with `ai_send_metadata = false`, or switch AI off with
@@ -1265,6 +1282,7 @@ changed.
 | `run` | `f5`, `ctrl+enter`, `alt+enter` | run the statement at the cursor (or the block) |
 | `explain` | `shift+f5` | explain plan of the statement at the cursor |
 | `ai_fix` | `shift+f6` | AI fixes the statement that failed |
+| `ai_generate` | `shift+f7` | AI writes SQL for the comment at the cursor |
 | `history` | `f6` | SQL history |
 | `run_all` | `f7` | run the whole SQL panel |
 | `rollback` | `f8` | rollback |

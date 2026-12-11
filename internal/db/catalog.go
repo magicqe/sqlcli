@@ -635,3 +635,33 @@ func (c *Conn) ForeignKeys(ctx context.Context, table string) ([]string, error) 
 	}
 	return out, nil
 }
+
+// ParseCheck lets Oracle parse a query or DML statement without running it
+// (DBMS_SQL.PARSE checks names, types and privileges); other statements
+// are not checked (parsing DDL would run it). It doesn't open a transaction.
+func (c *Conn) ParseCheck(ctx context.Context, stmt string) (bool, error) {
+	switch FirstKeyword(stmt) {
+	case "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "MERGE":
+	default:
+		return false, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.sc == nil {
+		return false, sql.ErrConnDone
+	}
+	var ex execer = c.sc
+	if c.tx != nil {
+		ex = c.tx
+	}
+	_, err := ex.ExecContext(ctx, `declare
+		c integer := dbms_sql.open_cursor;
+	begin
+		dbms_sql.parse(c, :1, dbms_sql.native);
+		dbms_sql.close_cursor(c);
+	exception when others then
+		dbms_sql.close_cursor(c);
+		raise;
+	end;`, Normalize(stmt))
+	return true, err
+}

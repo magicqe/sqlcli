@@ -80,3 +80,40 @@ func TestUIAIFixWithOllama(t *testing.T) {
 		t.Fatalf("the fixed statement should run: err %q", m.res.err)
 	}
 }
+
+// Shift-F7 with the real local model: SQL for a comment, parsed by Oracle, run.
+func TestUIAIGenerateWithOllama(t *testing.T) {
+	model := os.Getenv("SQLCLI_TEST_OLLAMA")
+	if model == "" {
+		t.Skip("SQLCLI_TEST_OLLAMA not set")
+	}
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	for _, tb := range []string{"sqlcli_test_gen_orders", "sqlcli_test_gen_customers"} {
+		m.conn.Execute(ctx, "drop table "+tb+" purge", 1)
+	}
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_gen_customers purge", 1)
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_gen_orders purge", 1)
+	run(m, "create table sqlcli_test_gen_customers (customer_id number primary key, customer_name varchar2(100), country varchar2(50))")
+	run(m, "create table sqlcli_test_gen_orders (order_id number primary key, customer_id number references sqlcli_test_gen_customers, order_total number(12,2), ordered_at date)")
+	p, _ := ai.New(config.AI{GPU: config.AILocal{Endpoint: "http://localhost:11434", Model: model, KeepAlive: "10m"}}, "gpu")
+	m.aiProv, m.aiUse, m.aiSchema = p, "gpu", ai.NewSchemaCache()
+	m.cfg.AI.MaxTables = 30
+
+	m.ed.SetText("-- the 5 sqlcli_test_gen customers with the highest total of their orders")
+	m.ed.SetCursor(0, 10)
+	m.focus = focusEditor
+	start := time.Now()
+	press(m, key(tea.KeyF7, tea.ModShift))
+	if m.mode != modeAIGen {
+		t.Fatalf("no preview: %q", m.status)
+	}
+	t.Logf("%.1fs, checked %v %q:\n%s", time.Since(start).Seconds(), m.gen.checked, m.gen.checkErr, m.gen.code)
+	if !m.gen.checked || m.gen.checkErr != "" {
+		t.Fatalf("Oracle should accept the generated SQL: %q", m.gen.checkErr)
+	}
+	press(m, key('r'))
+	if m.res.err != "" || m.res.res == nil {
+		t.Fatalf("the generated SQL should run: %q", m.res.err)
+	}
+}

@@ -217,3 +217,28 @@ func TestAsk(t *testing.T) {
 		t.Fatalf("claude ask: %q %v %v", out, err, chat["output_config"])
 	}
 }
+
+type askFake struct{ system, q, answer string }
+
+func (f *askFake) Complete(context.Context, Request) (string, error) { return "", nil }
+func (f *askFake) Name() string                                      { return "gpu" }
+func (f *askFake) External() bool                                    { return false }
+func (f *askFake) Warm(context.Context) error                        { return nil }
+func (f *askFake) Ask(_ context.Context, system, q string) (string, error) {
+	f.system, f.q = system, q
+	return f.answer, nil
+}
+
+func TestGenerate(t *testing.T) {
+	if got := strings.Join(requestWords("Top 10 customers with the highest orders total last month, by countries"), ","); got != "CUSTOMER,HIGHEST,ORDER,COUNTRY" {
+		t.Fatalf("words: %s", got)
+	}
+	f := &askFake{answer: "```sql\nselect name\n  from customers\n fetch first 10 rows only;\n```"}
+	code, err := Generate(context.Background(), f, "top 10 customers", "select 1 from dual;", "TABLE CUSTOMERS (NAME VARCHAR2(50))")
+	if err != nil || code != "select name\n  from customers\n fetch first 10 rows only;" {
+		t.Fatalf("generate: %q %v", code, err)
+	}
+	if !strings.Contains(f.system, "Schema:\nTABLE CUSTOMERS") || !strings.HasPrefix(f.q, "Request: top 10 customers") || !strings.Contains(f.q, "select 1 from dual;") {
+		t.Fatalf("prompt: %q / %q", f.system, f.q)
+	}
+}

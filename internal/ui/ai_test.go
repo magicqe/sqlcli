@@ -219,3 +219,65 @@ func TestAIFix(t *testing.T) {
 		t.Fatalf("off: %q", m.status)
 	}
 }
+
+func TestAIGenerate(t *testing.T) {
+	clip := fakeClipboard(t)
+	if req, last, ok := commentRequest([]string{"select 1 from dual;", "-- top 10 customers", "--   by revenue", "", "x"}, 2); !ok || req != "top 10 customers by revenue" || last != 2 {
+		t.Fatalf("comment: %q %d %v", req, last, ok)
+	}
+	if _, _, ok := commentRequest([]string{"select 1"}, 0); ok {
+		t.Fatal("not a comment")
+	}
+	m, f := aiModel("```sql\nselect name\n  from customers\n fetch first 10 rows only;\n```")
+	m.ed.SetText("select 1 from dual;\n\n-- top 10 customers\n\nselect 2 from dual;")
+	m.ed.SetCursor(2, 5)
+	press(m, key(tea.KeyF7, tea.ModShift))
+	if m.mode != modeAIGen || len(f.asks) != 1 || !strings.Contains(f.asks[0], "Request: top 10 customers") {
+		t.Fatalf("generate: mode %v asks %q status %q", m.mode, f.asks, m.status)
+	}
+	s := screen(m)
+	for _, want := range []string{"AI SQL (gpu)", "Request: top 10 customers", "  from customers", "Not checked by Oracle", "Enter insert below the comment"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("preview lacks %q:\n%s", want, s)
+		}
+	}
+	press(m, key('c'))
+	press(m, key(tea.KeyEnter))
+	want := "select 1 from dual;\n\n-- top 10 customers\nselect name\n  from customers\n fetch first 10 rows only;\n\nselect 2 from dual;"
+	if m.mode != modeNormal || m.ed.Text() != want || m.ed.CursorRow() != 3 || (*clip)[0] != "select name\n  from customers\n fetch first 10 rows only;" {
+		t.Fatalf("insert: %q at row %d", m.ed.Text(), m.ed.CursorRow())
+	}
+	m.ed.HandleKey("ctrl+_", "")
+	if m.ed.Text() != "select 1 from dual;\n\n-- top 10 customers\n\nselect 2 from dual;" {
+		t.Fatal("one undo step")
+	}
+
+	// no comment at the cursor: the request is asked for, the SQL goes on an empty line
+	m.ed.SetCursor(1, 0)
+	press(m, key(tea.KeyF7, tea.ModShift))
+	if m.mode != modePrompt || !strings.Contains(m.prompt.label, "Describe the SQL") || string(m.prompt.input) != "top 10 customers" {
+		t.Fatalf("question: %v %q %q", m.mode, m.prompt.label, string(m.prompt.input))
+	}
+	answer(m, "top customers")
+	press(m, key('r')) // insert and run (here: not connected)
+	if !strings.HasPrefix(m.ed.Text(), "select 1 from dual;\nselect name\n") || !strings.HasPrefix(m.status, "Not connected") {
+		t.Fatalf("run: %q %q", m.ed.Text(), m.status)
+	}
+
+	// Oracle rejected it: f inserts it and asks for a fix, which replaces it in place
+	m.ed.SetText("-- top customers")
+	m.ed.SetCursor(0, 3)
+	m.Update(aiGenMsg{tab: m.id, request: "top customers", code: "select nam from customers;", checked: true, checkErr: "ORA-00904: \"NAM\": invalid identifier", after: 0, profile: "gpu"})
+	if s := screen(m); !strings.Contains(s, "✗ Oracle rejected it: ORA-00904") || !strings.Contains(s, "f fix") {
+		t.Fatalf("rejected:\n%s", s)
+	}
+	f.answer = "```sql\nselect name from customers;\n```\nWhy: NAM is NAME."
+	press(m, key('f'))
+	if m.mode != modeAIFix || !strings.Contains(f.asks[len(f.asks)-1], "ORA-00904") {
+		t.Fatalf("fix: %v", m.mode)
+	}
+	press(m, key(tea.KeyEnter))
+	if m.ed.Text() != "-- top customers\nselect name from customers;" {
+		t.Fatalf("fixed in place: %q", m.ed.Text())
+	}
+}

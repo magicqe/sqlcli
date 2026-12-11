@@ -151,3 +151,80 @@ func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word strin
 	list("Code", code)
 	return b.String(), nil
 }
+
+// BuildFor describes the schema for a request in words (generating SQL):
+// the tables whose names contain a word of the request (plurals too), the
+// tables the editor text already uses, and the tables their foreign keys
+// point to (for joins), max tables in full.
+func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, editorText string, max int) (string, error) {
+	cs, err := s.get(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for _, o := range cs.objects {
+		if o.Type == "TABLE" || o.Type == "VIEW" || o.Type == "MATERIALIZED VIEW" {
+			names = append(names, o.Name)
+		}
+	}
+	sort.Strings(names)
+	var pick []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		if !seen[t] && len(pick) < max {
+			seen[t] = true
+			pick = append(pick, t)
+		}
+	}
+	for _, r := range complete.TableRefs(editorText) {
+		add(r.Name)
+	}
+	for _, w := range requestWords(request) {
+		for _, t := range names {
+			if strings.Contains(t, w) {
+				add(t)
+			}
+		}
+	}
+	// the tables the picked ones refer to, so the model knows the join paths
+	for _, t := range append([]string{}, pick...) {
+		if fks, err := conn.ForeignKeys(ctx, t); err == nil {
+			for _, fk := range fks {
+				if i := strings.Index(fk, "-> "); i >= 0 {
+					ref := fk[i+3:]
+					if j := strings.Index(ref, "("); j >= 0 {
+						add(ref[:j])
+					}
+				}
+			}
+		}
+	}
+	return s.Build(ctx, conn, "select * from "+strings.Join(pick, ", "), "", max)
+}
+
+// requestWords are the words of a request worth matching against table
+// names: upper case, at least 4 letters, plurals and common endings cut.
+func requestWords(s string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(strings.ToUpper(s), func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_')
+	}) {
+		for _, suf := range []string{"IES", "ES", "S"} {
+			if len(f) > 4 && strings.HasSuffix(f, suf) {
+				f = strings.TrimSuffix(f, suf)
+				if suf == "IES" {
+					f += "Y"
+				}
+				break
+			}
+		}
+		if len(f) >= 4 && !stopWords[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+var stopWords = map[string]bool{"WITH": true, "FROM": true, "THAT": true, "THIS": true, "WHERE": true, "WHICH": true,
+	"EACH": true, "LAST": true, "FIRST": true, "MONTH": true, "YEAR": true, "WEEK": true, "THEIR": true, "HAVE": true,
+	"SHOW": true, "LIST": true, "ALL": true, "TOTAL": true, "NUMBER": true, "COUNT": true, "SELECT": true}

@@ -55,6 +55,7 @@ const (
 	modeReplace // search and replace: asking at each match
 	modeImport  // the import preview (tree Shift-I)
 	modeAIFix   // the AI fix preview (Shift-F6)
+	modeAIGen   // the generated SQL preview (Shift-F7)
 )
 
 type prompt struct {
@@ -173,17 +174,19 @@ type Model struct {
 	lastImport       string       // last file imported (tree Shift-I)
 	imp              *importState // the import preview, in modeImport
 
-	aiProv       ai.Provider        // the AI profile in use (nil = off)
-	aiUse        string             // its name: gpu, cpu, claude, off
-	aiSeq        int                // counts edits: an answer for older text is dropped
-	aiCancel     context.CancelFunc // the pending request
-	aiPending    bool
-	aiState      int             // 0 not known yet, 1 the last warm-up / request succeeded, -1 it failed
-	aiBackoff    time.Time       // after an error, no requests until then
-	aiSchema     *ai.SchemaCache // schema descriptions per connection
-	fix          *fixState       // the AI fix preview, in modeAIFix
-	startSession string          // session to load at start (-s)
-	exitMsg      string          // shown after the program ends
+	aiProv         ai.Provider        // the AI profile in use (nil = off)
+	aiUse          string             // its name: gpu, cpu, claude, off
+	aiSeq          int                // counts edits: an answer for older text is dropped
+	aiCancel       context.CancelFunc // the pending request
+	aiPending      bool
+	aiState        int             // 0 not known yet, 1 the last warm-up / request succeeded, -1 it failed
+	aiBackoff      time.Time       // after an error, no requests until then
+	aiSchema       *ai.SchemaCache // schema descriptions per connection
+	fix            *fixState       // the AI fix preview, in modeAIFix
+	gen            *genState       // the generated SQL preview, in modeAIGen
+	lastGenRequest string          // the last request for generated SQL
+	startSession   string          // session to load at start (-s)
+	exitMsg        string          // shown after the program ends
 
 	histEntries []history.Entry
 	histSel     int
@@ -973,6 +976,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.aiSuggested(msg)
 		return m, nil
 
+	case aiGenMsg:
+		return m, m.onTab(msg.tab, func() tea.Cmd { m.aiGenerated(msg); return nil })
+
 	case aiFixMsg:
 		return m, m.onTab(msg.tab, func() tea.Cmd { m.aiFixed(msg); return nil })
 
@@ -1279,6 +1285,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.updateImport(key)
 	case modeAIFix:
 		return m.updateAIFix(key)
+	case modeAIGen:
+		return m.updateAIGen(key)
 	case modeHelp:
 		if !m.scrollHelp(key) {
 			m.mode = modeNormal
@@ -1370,6 +1378,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.explain()
 	case "shift+f6": // the AI fixes the statement that failed last
 		return m.aiFix()
+	case "shift+f7": // the AI writes SQL for the comment at the cursor (or a request)
+		return m.aiGenerate()
 	case "f7":
 		return m.execute(db.SplitStatements(m.ed.Text()))
 	case "f6":
@@ -2233,6 +2243,9 @@ func (m *Model) View() tea.View {
 	case modeAIFix:
 		v.SetContent(m.aiFixView())
 		return v
+	case modeAIGen:
+		v.SetContent(m.aiGenView())
+		return v
 	case modePrompt:
 		if m.prompt.back == modeText && m.text != nil { // a question from the text panel: over it
 			v.SetContent(m.textView())
@@ -2793,6 +2806,7 @@ const helpText = `
  COMPLETION  opens while typing (2 letters, or after '.') · Ctrl-Space opens it · ↑↓ choose · Tab/Enter insert · Esc close
  AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
              Shift-F6 after an error: the AI fixes the statement (preview: Enter replace, r replace and run)
+             Shift-F7 on a -- comment: the AI writes the SQL, Oracle parses it (Enter insert, r insert and run)
 
  F5 runs the one statement the cursor is in. Statements end with ';', a blank line, or a '/' line.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.
