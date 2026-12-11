@@ -1,0 +1,166 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"sqlcli/internal/config"
+)
+
+func TestTrim(t *testing.T) {
+	for _, c := range []struct{ in, prefix, suffix, want string }{
+		{"dept d on e.deptno = d.deptno\n where e.sal > 2000;\n\n-- MySQL ...", "  join ", "\n where e.sal > 2000;", "dept d on e.deptno = d.deptno"},
+		{"```sql\nselect 1 from dual\n```", "", "", "select 1 from dual"},
+		{"  join dept d", "  join ", "", "dept d"}, // started again from the line
+		{"a\n\nb", "", "", "a"},
+		{"   \n", "", "", ""},
+		{strings.Repeat("x\n", 20), "", "", strings.TrimSuffix(strings.Repeat("x\n", maxLines), "\n")},
+	} {
+		if got := Trim(c.in, c.prefix, c.suffix); got != c.want {
+			t.Errorf("Trim(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestOllama(t *testing.T) {
+	var gen []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		switch r.URL.Path {
+		case "/api/show":
+			json.NewEncoder(w).Encode(map[string]any{"capabilities": []string{"completion", "tools"}})
+		case "/api/generate":
+			gen = append(gen, body)
+			if body["model"] == "missing" {
+				w.WriteHeader(404)
+				json.NewEncoder(w).Encode(map[string]any{"error": `model "missing" not found`})
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"response": "dept d on e.deptno = d.deptno"})
+		}
+	}))
+	defer srv.Close()
+	cfg := config.AI{GPU: config.AILocal{Endpoint: srv.URL, Model: "qwen3-coder:30b", KeepAlive: "30m"},
+		CPU: config.AILocal{Endpoint: srv.URL, Model: "qwen3-coder:30b"}}
+	gpu, _ := New(cfg, "gpu")
+	out, err := gpu.Complete(context.Background(), Request{Prefix: "select * from emp e join ", Suffix: "\nwhere 1=1", Schema: "TABLE EMP (EMPNO NUMBER)"})
+	if err != nil || out != "dept d on e.deptno = d.deptno" || gpu.External() {
+		t.Fatalf("complete: %q %v", out, err)
+	}
+	b := gen[0]
+	prompt, _ := b["prompt"].(string)
+	if b["raw"] != true || !strings.HasPrefix(prompt, "<|fim_prefix|>-- TABLE EMP (EMPNO NUMBER)\nselect * from emp e join <|fim_suffix|>\nwhere 1=1<|fim_middle|>") || b["keep_alive"] != "30m" {
+		t.Fatalf("gpu request: %v", b)
+	}
+	if _, ok := b["options"].(map[string]any)["num_gpu"]; ok {
+		t.Fatal("gpu: no num_gpu")
+	}
+	cpu, _ := New(cfg, "cpu")
+	cpu.Complete(context.Background(), Request{Prefix: "x"})
+	if n := gen[1]["options"].(map[string]any)["num_gpu"]; n != float64(0) {
+		t.Fatalf("cpu: num_gpu %v", n)
+	}
+	if err := cpu.Warm(context.Background()); err != nil || gen[2]["prompt"] != "" {
+		t.Fatalf("warm: %v %v", err, gen[2])
+	}
+	bad, _ := New(config.AI{GPU: config.AILocal{Endpoint: srv.URL, Model: "missing"}}, "gpu")
+	if _, err := bad.Complete(context.Background(), Request{}); err == nil || !strings.Contains(err.Error(), `model "missing" not found`) {
+		t.Fatalf("error: %v", err)
+	}
+	if p, err := New(cfg, "off"); p != nil || err != nil {
+		t.Fatal("off")
+	}
+}
+
+func TestClaude(t *testing.T) {
+	var reqs []*http.Request
+	var bodies []map[string]any
+	rejectFallbacks := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		json.Unmarshal(b, &body)
+		reqs, bodies = append(reqs, r), append(bodies, body)
+		if rejectFallbacks && body["fallbacks"] != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			w.Write([]byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) for the anthropic-beta header"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"dept d on e.deptno = d.deptno"}],"stop_reason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}`))
+	}))
+	defer srv.Close()
+	os.Unsetenv("ANTHROPIC_API_KEY")
+	os.Unsetenv("ANTHROPIC_BASE_URL")
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(settings, []byte(`{"env": {"ANTHROPIC_API_KEY": "sk-from-settings", "ANTHROPIC_BASE_URL": "`+srv.URL+`/v1"}}`), 0o600)
+	cfg := config.AI{Claude: config.AIClaude{Model: "claude-opus-5-5", Settings: settings, Effort: "low"}}
+	p, err := New(cfg, "claude")
+	if err != nil || !p.External() {
+		t.Fatal(err)
+	}
+	out, err := p.Complete(context.Background(), Request{Prefix: "select * from emp e join ", Suffix: ";", Schema: "TABLE EMP (EMPNO NUMBER)"})
+	if err != nil || out != "dept d on e.deptno = d.deptno" {
+		t.Fatalf("complete: %q %v", out, err)
+	}
+	r, b := reqs[0], bodies[0]
+	// the base URL as given ("/v1" included: the SDK adds v1/messages, as in Claude Code)
+	if r.Header.Get("Authorization") != "Bearer sk-from-settings" || r.URL.Path != "/v1/v1/messages" {
+		t.Fatalf("request: auth %q path %q", r.Header.Get("Authorization"), r.URL.Path)
+	}
+	if b["model"] != "claude-opus-5-5" || b["output_config"].(map[string]any)["effort"] != "low" || b["fallbacks"] != "default" ||
+		!strings.Contains(r.Header.Get("Anthropic-Beta"), "server-side-fallback-2026-07-01") {
+		t.Fatalf("body: %v beta %q", b, r.Header.Get("Anthropic-Beta"))
+	}
+	msg := b["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"]
+	if msg != "select * from emp e join <CURSOR>;" || !strings.Contains(strings.Join(func() []string {
+		var s []string
+		for _, x := range b["system"].([]any) {
+			s = append(s, x.(map[string]any)["text"].(string))
+		}
+		return s
+	}(), "\n"), "TABLE EMP (EMPNO NUMBER)") {
+		t.Fatalf("prompt: %v / %v", msg, b["system"])
+	}
+	// a proxy that refuses the fallbacks beta: retried without it, and it stays off
+	rejectFallbacks = true
+	p2, _ := New(cfg, "claude")
+	if out, err := p2.Complete(context.Background(), Request{Prefix: "x"}); err != nil || out == "" {
+		t.Fatalf("retry without fallbacks: %q %v", out, err)
+	}
+	n := len(bodies)
+	if bodies[n-1]["fallbacks"] != nil || bodies[n-2]["fallbacks"] == nil {
+		t.Fatal("the retry should drop fallbacks")
+	}
+	p2.Complete(context.Background(), Request{Prefix: "y"})
+	if bodies[len(bodies)-1]["fallbacks"] != nil || len(bodies) != n+1 {
+		t.Fatal("fallbacks should stay off")
+	}
+	// auth_header = "x-api-key"
+	cfgX := cfg
+	cfgX.Claude.Auth = "x-api-key"
+	px, _ := New(cfgX, "claude")
+	px.Complete(context.Background(), Request{Prefix: "z"})
+	if r := reqs[len(reqs)-1]; r.Header.Get("X-Api-Key") != "sk-from-settings" || r.Header.Get("Authorization") != "" {
+		t.Fatalf("x-api-key: %q / %q", r.Header.Get("X-Api-Key"), r.Header.Get("Authorization"))
+	}
+	// the environment wins over the settings file; no key at all is an error
+	os.Setenv("ANTHROPIC_API_KEY", "sk-env")
+	defer os.Unsetenv("ANTHROPIC_API_KEY")
+	if k, base := credentials(cfg.Claude); k != "sk-env" || base != srv.URL+"/v1" {
+		t.Fatalf("credentials: %q %q", k, base)
+	}
+	os.Unsetenv("ANTHROPIC_API_KEY")
+	if _, err := New(config.AI{Claude: config.AIClaude{Settings: filepath.Join(t.TempDir(), "none.json")}}, "claude"); err == nil || !strings.Contains(err.Error(), "ANTHROPIC_API_KEY") {
+		t.Fatalf("no key: %v", err)
+	}
+}

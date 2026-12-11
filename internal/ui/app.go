@@ -21,6 +21,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"sqlcli/internal/ai"
 	"sqlcli/internal/complete"
 	"sqlcli/internal/config"
 	"sqlcli/internal/db"
@@ -168,8 +169,16 @@ type Model struct {
 	lastSourceSearch string       // last text searched in definitions (tree F)
 	lastImport       string       // last file imported (tree Shift-I)
 	imp              *importState // the import preview, in modeImport
-	startSession     string       // session to load at start (-s)
-	exitMsg          string       // shown after the program ends
+
+	aiProv       ai.Provider        // the AI profile in use (nil = off)
+	aiUse        string             // its name: gpu, cpu, claude, off
+	aiSeq        int                // counts edits: an answer for older text is dropped
+	aiCancel     context.CancelFunc // the pending request
+	aiPending    bool
+	aiBackoff    time.Time       // after an error, no requests until then
+	aiSchema     *ai.SchemaCache // schema descriptions per connection
+	startSession string          // session to load at start (-s)
+	exitMsg      string          // shown after the program ends
 
 	histEntries []history.Entry
 	histSel     int
@@ -339,13 +348,17 @@ func (m *Model) StartWithSession(name string) {
 }
 
 func (m *Model) Init() tea.Cmd {
+	var aiCmd tea.Cmd
+	if m.cfg.AI.Use != "" && m.cfg.AI.Use != "off" { // the configured AI profile (a local model loads now)
+		aiCmd = m.setAI(m.cfg.AI.Use)
+	}
 	if m.startSession != "" {
-		return m.loadSession(m.startSession)
+		return tea.Batch(aiCmd, m.loadSession(m.startSession))
 	}
 	if m.focus != focusConns && len(m.cfg.Connections) > 0 {
-		return m.connect(m.connSel)
+		return tea.Batch(aiCmd, m.connect(m.connSel))
 	}
-	return nil
+	return aiCmd
 }
 
 // ---- messages ----
@@ -366,6 +379,7 @@ type execDoneMsg struct {
 	compile  []string // compilation errors (object line, then "LINE/COL text" lines)
 	err      error
 	elapsed  time.Duration
+	aiUse    string // the AI command chose this profile
 }
 
 type fetchMsg struct {
@@ -441,6 +455,9 @@ func (m *Model) execute(stmts []string) tea.Cmd {
 		m.setStatus("Nothing to execute", true)
 		return nil
 	}
+	if len(stmts) == 1 && isAICommand(stmts[0]) { // AI gpu|cpu|claude|off: no database needed
+		return m.runAICommand(stmts[0])
+	}
 	return m.runScript(stmts, nil)
 }
 
@@ -506,6 +523,7 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 	}
 	conn, hist, maxRows, id, spool := m.conn, m.hist, m.cfg.Query.MaxRows, m.id, m.spool
 	importEnc, importOpt := m.cfg.Import.Encoding, m.importOptions()
+	aiNow := m.aiUse
 	var sqlTexts []string
 	for _, st := range steps {
 		if st.Kind == script.SQL {
@@ -553,6 +571,26 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 			s := st.Text
 			spool.statement(s)
 			t0 := time.Now()
+			if isAICommand(s) { // AI gpu|cpu|claude|off: switch the profile (applied when the run ends)
+				use, err := aiCommand(s)
+				switch {
+				case err != nil:
+					out.err = err
+				case use == "":
+					now := aiNow
+					if now == "" {
+						now = "off"
+					}
+					out.messages = append(out.messages, label(i, "AI profile: "+now+" (AI gpu|cpu|claude|off switches)"))
+				default:
+					out.aiUse = use
+					out.messages = append(out.messages, label(i, "AI profile: "+use))
+				}
+				if out.err != nil {
+					break
+				}
+				continue
+			}
 			if isImport(s) { // IMPORT 'file' INTO table: load the file (no preview)
 				msg, created, err := runImportCommand(ctx, conn, s, importEnc, importOpt)
 				out.ddl = out.ddl || created
@@ -919,6 +957,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case ddlMsg:
 		return m, m.ddlLoaded(msg)
 
+	case aiTickMsg:
+		return m, m.aiTick(msg)
+
+	case aiSuggestMsg:
+		m.aiSuggested(msg)
+		return m, nil
+
+	case aiWarmMsg:
+		m.aiWarmed(msg)
+		return m, nil
+
 	case importPlanMsg:
 		return m, m.onTab(msg.tab, func() tea.Cmd { m.importPlanned(msg); return nil })
 
@@ -1028,7 +1077,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.prompt.cur += len(r)
 		case modeNormal:
 			if m.focus == focusEditor {
+				m.ed.SetGhost("")
+				before := m.ed.Text()
 				m.ed.InsertText(msg.Content)
+				if m.aiOn() {
+					return m, m.aiAfterKey(before)
+				}
 			}
 		case modeText:
 			m.text.ed.InsertText(msg.Content)
@@ -1045,7 +1099,14 @@ func (m *Model) execDone(msg execDoneMsg) (cmd tea.Cmd) {
 	m.running = false
 	m.cancel = nil
 	m.recordRun(msg)
+	if msg.aiUse != "" { // the AI command switched the profile
+		aiCmd := m.setAI(msg.aiUse)
+		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
+	}
 	if msg.ddl && msg.err == nil { // new or changed objects: reload completion data
+		if m.aiSchema != nil && m.conn != nil {
+			m.aiSchema.Reset(m.conn.Name)
+		}
 		reload := tea.Batch(m.loadObjects(true), m.loadTree(true))
 		defer func() { cmd = tea.Batch(cmd, reload) }()
 	}
@@ -1170,7 +1231,7 @@ func isModifierOnly(msg tea.KeyPressMsg) bool {
 // (SQLCLI_DEBUG_KEYS=1), to see what the terminal sends.
 var debugKeys = os.Getenv("SQLCLI_DEBUG_KEYS") != ""
 
-func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
+func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 	if isModifierOnly(msg) { // Windows reports Ctrl, Shift, Alt ... pressed alone
 		return nil
 	}
@@ -1410,6 +1471,29 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			}
 		}
 		return nil
+	}
+
+	// editor: an AI suggestion takes Tab (accept) and Esc (drop)
+	if m.ed.Ghost() != "" && !m.ed.PrefixPending() && !m.ed.PopupOpen() {
+		switch key {
+		case "tab":
+			m.ed.AcceptGhost()
+			m.aiSeq++
+			return nil
+		case "esc":
+			m.ed.SetGhost("")
+			m.aiSeq++
+			return nil
+		}
+		m.ed.SetGhost("")
+	}
+	if m.aiOn() { // a changed text asks for a new suggestion after the typing pause
+		before := m.ed.Text()
+		defer func() {
+			if c := m.aiAfterKey(before); c != nil {
+				cmd = tea.Batch(cmd, c)
+			}
+		}()
 	}
 
 	// editor: the completion list takes its keys first
@@ -2212,6 +2296,9 @@ func (m *Model) statusLine() string {
 		conn = m.conn.Name
 	}
 	left := " " + conn
+	if l := m.aiLabel(); l != "" {
+		left += "  " + l
+	}
 	tx := ""
 	if m.conn != nil && m.conn.InTransaction() {
 		tx = txStyle.Render(" TX ")
@@ -2678,6 +2765,7 @@ const helpText = `
         drag in the editor or results copies to the clipboard · Shift+drag: terminal selection
 
  COMPLETION  opens while typing (2 letters, or after '.') · Ctrl-Space opens it · ↑↓ choose · Tab/Enter insert · Esc close
+ AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
 
  F5 runs the one statement the cursor is in. Statements end with ';', a blank line, or a '/' line.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.

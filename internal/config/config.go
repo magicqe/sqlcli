@@ -23,7 +23,9 @@ type Connection struct {
 	PasswordEnv   string `toml:"password_env,omitempty"` // read password from this env var
 	ConnectString string `toml:"connect_string"`         // host:port/service, TNS alias, or full descriptor
 	SysDBA        bool   `toml:"sysdba,omitempty"`
-	ReadOnly      bool   `toml:"read_only,omitempty"` // refuse DML/DDL
+	ReadOnly      bool   `toml:"read_only,omitempty"`        // refuse DML/DDL
+	AI            *bool  `toml:"ai,omitempty"`               // AI completion for this connection (default: on)
+	AISendMeta    *bool  `toml:"ai_send_metadata,omitempty"` // send this database's metadata to an external AI (default: [ai] send_metadata)
 }
 
 // ResolvedPassword returns the password, preferring PasswordEnv when set.
@@ -90,6 +92,36 @@ type UI struct {
 	SelectionColor    string `toml:"selection_color"`      // background of the selected result row: 0-255 or "#rrggbb"
 }
 
+// AI configures AI completion: a local model through Ollama (on the GPU
+// or the CPU) or Claude, chosen with Use.
+type AI struct {
+	Use          string   `toml:"use"`              // "gpu", "cpu", "claude" or "off"
+	Inline       bool     `toml:"inline"`           // ghost-text suggestions while typing
+	DelayMS      int      `toml:"delay_ms"`         // pause in typing before a suggestion is asked for
+	SendMetadata bool     `toml:"send_metadata"`    // send schema metadata to an external provider (Claude)
+	SendRows     bool     `toml:"send_sample_rows"` // send table data (not used yet; never by default)
+	MaxTables    int      `toml:"max_tables"`       // tables described in a request
+	GPU          AILocal  `toml:"gpu"`
+	CPU          AILocal  `toml:"cpu"`
+	Claude       AIClaude `toml:"claude"`
+}
+
+// AILocal is a model served by Ollama.
+type AILocal struct {
+	Endpoint  string `toml:"endpoint"`   // Ollama, e.g. http://localhost:11434
+	Model     string `toml:"model"`      // e.g. qwen3-coder:30b
+	KeepAlive string `toml:"keep_alive"` // how long Ollama keeps the model loaded
+}
+
+// AIClaude is Claude through the Messages API (directly or a proxy).
+type AIClaude struct {
+	Model    string `toml:"model"`
+	BaseURL  string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
+	Settings string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
+	Effort   string `toml:"effort"`             // low (fast) ... high
+	Auth     string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
+}
+
 // Import configures loading files into tables (tree Shift-I, IMPORT).
 type Import struct {
 	BatchSize  int    `toml:"batch_size"`  // rows sent to the database at once
@@ -116,6 +148,7 @@ type Config struct {
 	History     History            `toml:"history"`
 	UI          UI                 `toml:"ui"`
 	Import      Import             `toml:"import"`
+	AI          AI                 `toml:"ai"`
 	Keys        map[string]KeyList `toml:"keys,omitempty"` // action -> keys (see keys.go)
 	Connections []Connection       `toml:"connections"`
 
@@ -129,6 +162,10 @@ func Default() *Config {
 		History: History{MaxEntries: 500},
 		UI:      UI{Mouse: true, ShowConnections: true, RecordPage: 10, SaveSessionOnExit: true, SelectionColor: "24"},
 		Import:  Import{BatchSize: 1000, DateFormat: "dd.mm.yyyy", Decimal: "auto", OnError: "skip", Encoding: "auto"},
+		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
+			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
+			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
+			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low"}},
 	}
 }
 
@@ -187,6 +224,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.UI.RecordPage <= 0 {
 		cfg.UI.RecordPage = 10
+	}
+	if err := cfg.AI.check(); err != nil {
+		return nil, fmt.Errorf("config %s: [ai] %w", path, err)
 	}
 	if err := cfg.Import.check(); err != nil {
 		return nil, fmt.Errorf("config %s: [import] %w", path, err)
@@ -275,4 +315,47 @@ func (im *Import) check() error {
 		return fmt.Errorf("encoding %q: use auto, utf-8, utf-16, windows-1250, windows-1252 or iso-8859-2", im.Encoding)
 	}
 	return nil
+}
+
+func (a *AI) check() error {
+	switch a.Use {
+	case "":
+		a.Use = "off"
+	case "gpu", "cpu", "claude", "off":
+	default:
+		return fmt.Errorf("use %q: use \"gpu\", \"cpu\", \"claude\" or \"off\"", a.Use)
+	}
+	switch a.Claude.Auth {
+	case "":
+		a.Claude.Auth = "bearer"
+	case "bearer", "x-api-key":
+	default:
+		return fmt.Errorf("claude.auth_header %q: use \"bearer\" or \"x-api-key\"", a.Claude.Auth)
+	}
+	switch a.Claude.Effort {
+	case "":
+		a.Claude.Effort = "low"
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("claude.effort %q: use low, medium, high, xhigh or max", a.Claude.Effort)
+	}
+	if a.DelayMS <= 0 {
+		a.DelayMS = 500
+	}
+	if a.MaxTables <= 0 {
+		a.MaxTables = 30
+	}
+	return nil
+}
+
+// AIEnabled reports whether AI completion is on for a connection.
+func (c Connection) AIEnabled() bool { return c.AI == nil || *c.AI }
+
+// AIMetadata reports whether a connection's metadata may go to an external
+// provider.
+func (c Connection) AIMetadata(def bool) bool {
+	if c.AISendMeta != nil {
+		return *c.AISendMeta
+	}
+	return def
 }

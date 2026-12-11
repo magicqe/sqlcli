@@ -610,3 +610,28 @@ func (c *Conn) SearchSource(ctx context.Context, text string, limit int) (*Resul
 	res.Duration = time.Since(start)
 	return res, objs, nil
 }
+
+// ForeignKeys returns a table's foreign keys as "COL1, COL2 -> TABLE(COL1, COL2)"
+// (current schema).
+func (c *Conn) ForeignKeys(ctx context.Context, table string) ([]string, error) {
+	rows, err := c.metaQuery(ctx, `
+		select c.constraint_name,
+		       listagg(cc.column_name, ', ') within group (order by cc.position),
+		       r.table_name,
+		       (select listagg(rc.column_name, ', ') within group (order by rc.position)
+		          from user_cons_columns rc where rc.constraint_name = c.r_constraint_name)
+		  from user_constraints c
+		  join user_cons_columns cc on cc.constraint_name = c.constraint_name
+		  join user_constraints r on r.constraint_name = c.r_constraint_name
+		 where c.constraint_type = 'R' and c.table_name = :1
+		 group by c.constraint_name, r.table_name, c.r_constraint_name
+		 order by c.constraint_name`, table)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(rows))
+	for i, r := range rows {
+		out[i] = fmt.Sprintf("%s -> %s(%s)", r[1], r[2], r[3])
+	}
+	return out, nil
+}

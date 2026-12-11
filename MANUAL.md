@@ -513,6 +513,51 @@ type next:
 
 Set `completion = false` (or `"no"`) to turn it off; Tab then indents as usual.
 
+### AI completion
+
+sqlcli can suggest the rest of a line or statement with an AI model. After
+a short pause in typing at the end of a line, the suggestion appears in grey
+italics after the cursor: **Tab** accepts it (one ^_ undoes it), **Esc** or
+any other key drops it. Nothing is ever run by the AI.
+
+Each request sends the text around the cursor and a description of the
+schema: the names of the tables, views and stored code, and for the tables
+the statement uses (or whose name starts with the word being typed) their
+columns, types and foreign keys. It is read once per connection and again
+after DDL.
+
+Three profiles, chosen with `[ai] use` or at runtime with **`AI gpu`**,
+**`AI cpu`**, **`AI claude`** or **`AI off`** in the SQL panel (`AI` alone
+shows the current one); the status line shows it (`AI gpu`, with `…` while a
+suggestion is on its way):
+
+| Profile | Runs |
+|---|---|
+| `gpu` | a local model through [Ollama](https://ollama.com) on the graphics card, e.g. `qwen3-coder:30b`; nothing leaves the machine |
+| `cpu` | the same Ollama server with the model kept off the GPU (`num_gpu = 0`): slower, no graphics card needed |
+| `claude` | Claude through the Messages API, directly or through a proxy |
+
+Local models complete *between* the text before and after the cursor
+(fill-in-the-middle); for Qwen, StarCoder, Codestral and DeepSeek coder
+models sqlcli writes the model's own FIM tokens, so it works even when
+Ollama's template doesn't declare it. The model is loaded when sqlcli
+starts and kept loaded (`keep_alive`), so suggestions take well under a
+second on a GPU.
+
+**Claude** reads `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the
+environment, or else from the `env` block of Claude Code's settings file
+(`ai.claude.settings`, by default `~/.claude/settings.json`), so the key
+needs no copy in sqlcli's config. `base_url` overrides the address (a proxy
+such as `https://keystone.example/v1`); `auth_header = "x-api-key"` sends the
+key in that header instead of `Authorization: Bearer` for proxies that want
+it. Refusal fallbacks are on (a refused request is answered by a fallback
+model in the same call); if the proxy rejects them sqlcli continues without.
+
+**Metadata policy.** Local profiles always get the schema description. For
+Claude it is sent only with `send_metadata = true` (the default); a
+connection can opt out with `ai_send_metadata = false`, or switch AI off with
+`ai = false`. Table data is never sent.
+
 ### Syntax highlighting
 
 With `editor.syntax_highlight = true` (the default) the editor colours SQL and
@@ -1324,6 +1369,7 @@ internal/db/         Oracle access (godror), statement splitting
 internal/editor/     JOE-style editor
 internal/export/     CSV / TSV / JSON / XLSX / XLS / SQL export
 internal/importer/   CSV / TSV / XLSX / JSON import
+internal/ai/         AI completion: Ollama (GPU / CPU) and Claude providers, schema context
 internal/history/    SQLite history store
 internal/ui/         Bubble Tea user interface
 ```

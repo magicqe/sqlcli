@@ -1,0 +1,153 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"sqlcli/internal/config"
+)
+
+// Claude completes with Claude through the Messages API, directly or
+// through a proxy (ANTHROPIC_BASE_URL). The API key and base URL come from
+// the environment, or else from the "env" block of a Claude Code
+// settings.json, so the key needs no copy in sqlcli's config.
+type Claude struct {
+	client    anthropic.Client
+	model     string
+	effort    anthropic.BetaOutputConfigEffort
+	fallbacks atomic.Bool // server-side refusal fallbacks (off once the proxy rejects them)
+}
+
+// settingsEnv reads the "env" block of a Claude Code settings.json.
+func settingsEnv(path string) map[string]string {
+	if strings.HasPrefix(path, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(h, path[2:])
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var s struct {
+		Env map[string]string `json:"env"`
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return nil
+	}
+	return s.Env
+}
+
+// credentials returns the API key and base URL: the environment first, then
+// the settings file; base_url in sqlcli's config overrides the base URL.
+func credentials(c config.AIClaude) (key, base string) {
+	env := settingsEnv(c.Settings)
+	pick := func(name string) string {
+		if v := os.Getenv(name); v != "" {
+			return v
+		}
+		return env[name]
+	}
+	key, base = pick("ANTHROPIC_API_KEY"), pick("ANTHROPIC_BASE_URL")
+	if c.BaseURL != "" {
+		base = c.BaseURL
+	}
+	return key, base
+}
+
+func newClaude(c config.AIClaude) (*Claude, error) {
+	key, base := credentials(c)
+	if key == "" {
+		return nil, fmt.Errorf("no ANTHROPIC_API_KEY in the environment or in %s", c.Settings)
+	}
+	opts := []option.RequestOption{option.WithMaxRetries(1), option.WithRequestTimeout(60 * time.Second)}
+	if c.Auth == "x-api-key" { // some proxies want the key in x-api-key
+		opts = append(opts, option.WithHeader("x-api-key", key), option.WithHeaderDel("authorization"))
+	} else {
+		opts = append(opts, option.WithAPIKey(key)) // Authorization: Bearer
+	}
+	if base != "" {
+		opts = append(opts, option.WithBaseURL(base))
+	}
+	model := c.Model
+	if model == "" {
+		model = "claude-opus-5-5"
+	}
+	effort := anthropic.BetaOutputConfigEffort(c.Effort)
+	if effort == "" {
+		effort = anthropic.BetaOutputConfigEffortLow
+	}
+	cl := &Claude{client: anthropic.NewClient(opts...), model: model, effort: effort}
+	cl.fallbacks.Store(true)
+	return cl, nil
+}
+
+func (c *Claude) Name() string                   { return "claude" }
+func (c *Claude) External() bool                 { return true }
+func (c *Claude) Warm(ctx context.Context) error { return nil }
+
+const claudeInstructions = `You complete Oracle SQL and PL/SQL in a terminal SQL editor.
+The user message is the editor text with <CURSOR> where the cursor is.
+Reply with only the text to insert at <CURSOR>: no explanation, no code fences, and no repetition of the text before or after the cursor.
+Prefer short completions: the rest of the line or of the statement.
+Use the tables, columns and packages of the schema below when the completion needs names; never invent names that aren't there.
+If nothing useful fits, reply with nothing.`
+
+// Complete asks Claude for the text at the cursor.
+func (c *Claude) Complete(ctx context.Context, r Request) (string, error) {
+	system := []anthropic.BetaTextBlockParam{{Text: claudeInstructions}}
+	if r.Schema != "" {
+		system = append(system, anthropic.BetaTextBlockParam{Text: "Schema:\n" + r.Schema, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()})
+	}
+	params := anthropic.BetaMessageNewParams{
+		Model:        c.model,
+		MaxTokens:    4096,
+		System:       system,
+		OutputConfig: anthropic.BetaOutputConfigParam{Effort: c.effort},
+		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(r.Prefix + "<CURSOR>" + r.Suffix))},
+	}
+	if c.fallbacks.Load() { // a refused request is answered by a fallback model in the same call
+		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
+		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
+	}
+	resp, err := c.client.Beta.Messages.New(ctx, params)
+	if err != nil && c.fallbacks.Load() && rejectsFallbacks(err) {
+		c.fallbacks.Store(false) // the proxy doesn't pass the beta on: go on without it
+		params.Fallbacks, params.Betas = anthropic.BetaFallbacksParamUnion{}, nil
+		resp, err = c.client.Beta.Messages.New(ctx, params)
+	}
+	if err != nil {
+		return "", err
+	}
+	if resp.StopReason == anthropic.BetaStopReasonRefusal {
+		return "", nil
+	}
+	var b strings.Builder
+	for _, block := range resp.Content {
+		if t, ok := block.AsAny().(anthropic.BetaTextBlock); ok {
+			b.WriteString(t.Text)
+		}
+	}
+	return b.String(), nil
+}
+
+// rejectsFallbacks reports an error caused by the fallbacks parameter or
+// its beta header (a proxy that doesn't know them).
+func rejectsFallbacks(err error) bool {
+	var apierr *anthropic.Error
+	if !errors.As(err, &apierr) || apierr.StatusCode != 400 {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "fallback") || strings.Contains(s, "beta")
+}

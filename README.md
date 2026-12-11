@@ -42,6 +42,9 @@ in a searchable SQLite history.
   open DDL (`DBMS_METADATA`), `select *` or an editable query in a new tab.
 - **Tabs and sessions** – several SQL tabs, each with its own Oracle session
   and connection; save and restore all tabs as named sessions.
+- **AI completion** – grey ghost-text suggestions while typing (Tab accepts),
+  from a local model through Ollama (GPU or CPU) or Claude (also through a proxy),
+  with the schema's tables, columns and foreign keys as context.
 - **Import** – load CSV, TSV, XLSX or JSON files into a table, or into a new
   table created from the file (Shift-I in the object tree, or `IMPORT 'file' INTO table`),
   with a preview, in the tab's transaction; rows that don't fit go to a `.bad` file.
@@ -143,6 +146,7 @@ internal/editor/   JOE-style editor, highlighting, completion popup
 internal/complete/ code completion
 internal/export/   CSV / TSV / JSON / XLSX / XLS / SQL export
 internal/importer/ CSV / TSV / XLSX / JSON import
+internal/ai/       AI completion: Ollama (GPU / CPU) and Claude providers, schema context
 internal/history/  SQLite history and sessions
 internal/ui/       Bubble Tea user interface
 ```

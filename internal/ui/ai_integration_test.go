@@ -1,0 +1,46 @@
+package ui
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"sqlcli/internal/ai"
+	"sqlcli/internal/config"
+)
+
+// The real local model (SQLCLI_TEST_OLLAMA=model, e.g. qwen3-coder:30b) with
+// the test database's schema as context.
+func TestUIAIWithOllama(t *testing.T) {
+	model := os.Getenv("SQLCLI_TEST_OLLAMA")
+	if model == "" {
+		t.Skip("SQLCLI_TEST_OLLAMA not set")
+	}
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	m.conn.Execute(ctx, "drop table sqlcli_test_ai_orders purge", 1)
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_ai_orders purge", 1)
+	run(m, "create table sqlcli_test_ai_orders (order_id number primary key, customer_name varchar2(100), order_total number(12,2), ordered_at date)")
+
+	cache := ai.NewSchemaCache()
+	schema, err := cache.Build(ctx, m.conn, "select * from sqlcli_test_ai_orders where ", "", 30)
+	if err != nil || !strings.Contains(schema, "TABLE SQLCLI_TEST_AI_ORDERS (ORDER_ID NUMBER NOT NULL, CUSTOMER_NAME VARCHAR2(100), ORDER_TOTAL NUMBER(12,2), ORDERED_AT DATE)") {
+		t.Fatalf("schema: %v\n%s", err, schema)
+	}
+	p, _ := ai.New(config.AI{GPU: config.AILocal{Endpoint: "http://localhost:11434", Model: model, KeepAlive: "10m"}}, "gpu")
+	wctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	if err := p.Warm(wctx); err != nil {
+		t.Skip("ollama not available: " + err.Error())
+	}
+	prefix := "-- the 10 customers with the highest total of their orders\nselect customer_name, sum("
+	start := time.Now()
+	out, err := p.Complete(wctx, ai.Request{Prefix: prefix, Suffix: "", Schema: schema})
+	got := ai.Trim(out, prefix, "")
+	t.Logf("%.2fs: %q", time.Since(start).Seconds(), got)
+	if err != nil || !strings.Contains(strings.ToLower(got), "order_total") {
+		t.Fatalf("the suggestion should use ORDER_TOTAL from the schema: %q %v", got, err)
+	}
+}

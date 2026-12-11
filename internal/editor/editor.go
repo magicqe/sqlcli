@@ -4,6 +4,7 @@ package editor
 
 import (
 	"fmt"
+	"github.com/charmbracelet/x/ansi"
 	"strings"
 	"unicode"
 
@@ -73,6 +74,31 @@ type Editor struct {
 	pop    popup // code-completion list
 
 	blockStamp int64 // when the block was last marked (blockClock), to find the newest block
+
+	ghost    string // AI suggestion shown after the cursor (not in the text until accepted)
+	ghostPos pos    // where it belongs: it shows only while the cursor is there
+}
+
+// SetGhost shows a suggestion at the cursor ("" removes it).
+func (e *Editor) SetGhost(s string) { e.ghost, e.ghostPos = s, e.cur }
+
+// Ghost is the suggestion shown at the cursor ("" = none).
+func (e *Editor) Ghost() string {
+	if e.cur != e.ghostPos {
+		return ""
+	}
+	return e.ghost
+}
+
+// AcceptGhost inserts the suggestion at the cursor (one undo step).
+func (e *Editor) AcceptGhost() bool {
+	if e.Ghost() == "" {
+		return false
+	}
+	g := e.ghost
+	e.ghost = ""
+	e.InsertText(g)
+	return true
 }
 
 // blockClock orders block marking across editors (JOE has one block for
@@ -113,6 +139,9 @@ func DefaultStyles() Styles {
 		},
 	}
 }
+
+// ghostStyle shows an AI suggestion that isn't part of the text yet.
+var ghostStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("242")).Italic(true)
 
 var matchStyle = lipgloss.NewStyle().Background(lipgloss.Color("220")).Foreground(lipgloss.Color("16"))
 
@@ -947,11 +976,39 @@ func (e *Editor) View() string {
 
 	pops := e.popupCells(textW)
 
+	// the screen rows: buffer lines, with the ghost suggestion's further
+	// lines shown under the cursor line
+	var ghost []string
+	if g := e.Ghost(); g != "" && e.Focused && !e.PopupOpen() {
+		ghost = strings.Split(g, "\n")
+	}
+	type screenRow struct {
+		r     int    // buffer line, or -1 for a ghost line
+		ghost string // the ghost line's text
+	}
+	plan := make([]screenRow, 0, e.height)
+	for r := e.top; len(plan) < e.height; r++ {
+		plan = append(plan, screenRow{r: r})
+		if r == e.cur.row {
+			for _, g := range ghost[min(1, len(ghost)):] {
+				if len(plan) < e.height {
+					plan = append(plan, screenRow{r: -1, ghost: g})
+				}
+			}
+		}
+	}
+
 	var out strings.Builder
 	for i := 0; i < e.height; i++ {
-		r := e.top + i
+		r := plan[i].r
 		if i > 0 {
 			out.WriteByte('\n')
+		}
+		if r == -1 { // a further line of the ghost suggestion
+			out.WriteString(strings.Repeat(" ", gw))
+			g := ansi.Truncate(strings.ReplaceAll(plan[i].ghost, "\t", "    "), textW, "…")
+			out.WriteString(ghostStyle.Render(g) + strings.Repeat(" ", max(textW-ansi.StringWidth(g), 0)))
+			continue
 		}
 		if r >= len(e.lines) {
 			out.WriteString(e.styles.LineNo.Render(fmt.Sprintf("%*s", gw, "~ ")))
@@ -996,6 +1053,8 @@ func (e *Editor) View() string {
 				out.WriteString(e.styles.Block.Render(s))
 			case segStyle == 2:
 				out.WriteString(e.styles.Cursor.Render(s))
+			case segStyle == 60:
+				out.WriteString(ghostStyle.Render(s))
 			case segStyle == 3:
 				out.WriteString(matchStyle.Render(s))
 			case segStyle > 3:
@@ -1025,7 +1084,15 @@ func (e *Editor) View() string {
 				continue
 			}
 			st := 0
-			if e.Focused && r == e.cur.row && c == e.cur.col && !inMatch(r, c) {
+			if len(ghost) > 0 && r == e.cur.row && c >= e.cur.col && c-e.cur.col < len([]rune(ghost[0])) && (c >= len(line) || line[c] == ' ') {
+				// the ghost suggestion after the cursor (the cursor shows its first character)
+				ch = []rune(ghost[0])[c-e.cur.col]
+				if c == e.cur.col {
+					st = 2
+				} else {
+					st = 60
+				}
+			} else if e.Focused && r == e.cur.row && c == e.cur.col && !inMatch(r, c) {
 				st = 2
 			} else if inMatch(r, c) {
 				st = 3 // the match being replaced

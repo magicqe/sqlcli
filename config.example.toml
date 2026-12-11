@@ -31,6 +31,31 @@
   save_session_on_exit = true   # save the loaded session when quitting
   selection_color = "24"    # selected result row: 256-colour number or "#rrggbb"
 
+[ai]
+  use = "off"               # AI completion: "gpu", "cpu", "claude" or "off"; AI ... in the SQL panel switches
+  inline = true             # ghost-text suggestions while typing (Tab accepts)
+  delay_ms = 500            # pause in typing before a suggestion is asked for
+  send_metadata = true      # schema description to an external provider (Claude); local models always get it
+  send_sample_rows = false  # table data: never sent
+  max_tables = 30           # tables described in full in a request
+
+[ai.gpu]                    # local model on the graphics card (Ollama)
+  endpoint = "http://localhost:11434"
+  model = "qwen3-coder:30b"
+  keep_alive = "30m"
+
+[ai.cpu]                    # the same, on the CPU only (num_gpu = 0)
+  endpoint = "http://localhost:11434"
+  model = "qwen3-coder:30b"
+  keep_alive = "30m"
+
+[ai.claude]                 # Claude, directly or through a proxy
+  model = "claude-opus-5-5"
+  # base_url = "https://keystone.example/v1"   # else ANTHROPIC_BASE_URL
+  settings = "~/.claude/settings.json"         # its "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
+  effort = "low"            # low = fastest
+  auth_header = "bearer"    # or "x-api-key" for proxies that want it
+
 [import]
   batch_size = 1000         # rows sent to the database at once
   date_format = "dd.mm.yyyy"  # dates besides ISO ones (Oracle style; a time may follow)
