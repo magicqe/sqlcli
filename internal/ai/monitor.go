@@ -239,8 +239,8 @@ type watched struct {
 func (w *watched) Name() string   { return w.p.Name() }
 func (w *watched) External() bool { return w.p.External() }
 
-// Describe is the wrapped provider's model and address.
-func (w *watched) Describe() string { return Describe(w.p) }
+// Details are the wrapped provider's.
+func (w *watched) Details() []Detail { return Details(w.p) }
 
 func (w *watched) Complete(ctx context.Context, r Request) (string, error) {
 	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), len([]rune(r.Prefix+r.Suffix+r.Schema)))
@@ -266,12 +266,15 @@ func (w *watched) Warm(ctx context.Context) error {
 	return w.mon.end(c, "", err)
 }
 
-// Describe is a provider's model and address ("" if it doesn't say).
-func Describe(p Provider) string {
-	if d, ok := p.(interface{ Describe() string }); ok {
-		return d.Describe()
+// Detail is one setting of a provider: a name and its value.
+type Detail struct{ Name, Value string }
+
+// Details are a provider's model, address and settings (nil if it doesn't say).
+func Details(p Provider) []Detail {
+	if d, ok := p.(interface{ Details() []Detail }); ok {
+		return d.Details()
 	}
-	return ""
+	return nil
 }
 
 func oneLineCut(s string, n int) string {

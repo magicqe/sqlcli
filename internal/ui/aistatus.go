@@ -78,21 +78,21 @@ func (m *Model) aiStatusView() string {
 	st := m.aiStat
 	var lines []string
 	field := func(name, value string) {
-		lines = append(lines, treeGroupStyle.Render(fmt.Sprintf("%-10s", name))+" "+value)
+		lines = append(lines, treeGroupStyle.Render(fmt.Sprintf("%-13s", name))+" "+value)
 	}
 	use := m.aiUse
 	if use == "" {
 		use = "off"
 	}
-	profile := use
-	if m.aiProv != nil {
-		if d := ai.Describe(m.aiProv); d != "" {
-			profile += " — " + d
-		}
-	} else {
-		profile += treeDimStyle.Render("   (AI gpu|cpu|claude in the SQL panel switches it on)")
+	if m.aiProv == nil {
+		use += treeDimStyle.Render("   (AI gpu|cpu|claude in the SQL panel switches it on)")
 	}
-	field("Profile", profile)
+	field("Profile", use)
+	if m.aiProv != nil {
+		for _, d := range ai.Details(m.aiProv) {
+			field(d.Name, d.Value)
+		}
+	}
 	switch {
 	case m.aiProv == nil:
 	case m.aiState == 1:

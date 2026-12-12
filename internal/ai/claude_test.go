@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,7 +58,8 @@ func TestClaudeEfforts(t *testing.T) {
 	if len(efforts) != 3 || efforts[0] != "medium" || efforts[1] != "high" || efforts[2] != "low" {
 		t.Fatalf("efforts sent: %v", efforts)
 	}
-	if d := Describe(p); d != "claude-opus-5-5 via "+srv.URL+", effort: inline low, fixes medium, SQL high" {
-		t.Fatalf("describe: %q", d)
+	want := []Detail{{"Model", "claude-opus-5-5"}, {"Address", srv.URL}, {"Inline effort", "low"}, {"Fix effort", "medium"}, {"SQL effort", "high"}}
+	if d := Details(p); fmt.Sprint(d) != fmt.Sprint(want) {
+		t.Fatalf("details: %v", d)
 	}
 }

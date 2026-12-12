@@ -184,11 +184,12 @@ func rejectsFallbacks(err error) bool {
 	return strings.Contains(s, "fallback") || strings.Contains(s, "beta")
 }
 
-// Describe is the model and address, for the AI status page.
-func (c *Claude) Describe() string {
+// Details are the model, address and efforts, for the AI status page.
+func (c *Claude) Details() []Detail {
 	base := c.base
 	if base == "" {
 		base = "api.anthropic.com"
 	}
-	return fmt.Sprintf("%s via %s, effort: inline %s, fixes %s, SQL %s", c.model, base, c.effort, c.fixEffort, c.genEffort)
+	return []Detail{{"Model", c.model}, {"Address", base},
+		{"Inline effort", string(c.effort)}, {"Fix effort", string(c.fixEffort)}, {"SQL effort", string(c.genEffort)}}
 }
