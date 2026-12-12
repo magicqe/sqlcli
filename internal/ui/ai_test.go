@@ -281,3 +281,42 @@ func TestAIGenerate(t *testing.T) {
 		t.Fatalf("fixed in place: %q", m.ed.Text())
 	}
 }
+
+func TestAINotInComments(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"select 1 -- top 10", true},
+		{"-- get top 10 interfaces", true},
+		{"select '--' from dual where", false},
+		{"select q'[ -- ]' from", false},
+		{"select nq'{/*}' x from", false},
+		{"select 1 /* note", true},
+		{"/* a\nlonger\nnote", true},
+		{"/* done */ select", false},
+		{"-- above\nselect", false},
+		{"select \"--\" from t where", false},
+		{"select 'it''s -- ok' from", false},
+		{"select max_q'", false},
+	} {
+		lines := strings.Split(c.text, "\n")
+		row := len(lines) - 1
+		if got := inComment(lines, row, len([]rune(lines[row]))); got != c.want {
+			t.Errorf("inComment(%q) = %v", c.text, got)
+		}
+	}
+
+	m, f := aiModel("highest speed")
+	m.ed.SetText("-- top 10 interfaces by")
+	m.ed.SetCursor(0, 23)
+	typeText(m, " ")
+	if len(f.reqs) != 0 || m.ed.Ghost() != "" {
+		t.Fatalf("no suggestion in a comment: %d request(s)", len(f.reqs))
+	}
+	m.cfg.AI.InComments = true // in_comments = true
+	typeText(m, "x")
+	if len(f.reqs) != 1 || m.ed.Ghost() != "highest speed" {
+		t.Fatalf("in_comments: %d request(s), ghost %q", len(f.reqs), m.ed.Ghost())
+	}
+}

@@ -518,7 +518,9 @@ Set `completion = false` (or `"no"`) to turn it off; Tab then indents as usual.
 sqlcli can suggest the rest of a line or statement with an AI model. After
 a short pause in typing at the end of a line, the suggestion appears in grey
 italics after the cursor: **Tab** accepts it (one ^_ undoes it), **Esc** or
-any other key drops it. Nothing is ever run by the AI.
+any other key drops it. Nothing is ever run by the AI. While you write a
+comment (`-- …` or inside `/* … */`, e.g. a Shift-F7 request) no suggestions
+are asked for; `in_comments = true` in `[ai]` turns them on there too.
 
 Each request sends the text around the cursor and a description of the
 schema: the names of the tables, views and stored code, and for the tables

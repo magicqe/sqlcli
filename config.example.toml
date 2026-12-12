@@ -35,6 +35,7 @@
   use = "off"               # AI completion: "gpu", "cpu", "claude" or "off"; AI ... in the SQL panel switches
   inline = true             # ghost-text suggestions while typing (Tab accepts)
   delay_ms = 500            # pause in typing before a suggestion is asked for
+  in_comments = false       # suggestions also while writing a -- or /* */ comment
   send_metadata = true      # schema description to an external provider (Claude); local models always get it
   send_sample_rows = false  # table data: never sent
   max_tables = 30           # tables described in full (columns, comments, foreign keys); a schema

@@ -117,6 +117,9 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 	if strings.TrimSpace(string(cur[col:])) != "" {
 		return nil // only at the end of a line: no suggestions inside text
 	}
+	if !m.cfg.AI.InComments && inComment(lines, row, col) {
+		return nil // writing a comment (or a Shift-F7 request): no suggestions
+	}
 	before := strings.Join(lines[:row], "\n")
 	if row > 0 {
 		before += "\n"
@@ -257,4 +260,96 @@ func (m *Model) runAICommand(stmt string) tea.Cmd {
 		m.setStatus("AI profile: "+use, false)
 	}
 	return cmd
+}
+
+// inComment reports whether the cursor (row, col) is inside a -- or
+// /* */ comment, skipping strings ('...', q'[...]', "...").
+func inComment(lines []string, row, col int) bool {
+	const (
+		code = iota
+		str
+		qstr
+		ident
+		block
+	)
+	state := code
+	var qclose rune
+	for r := 0; r <= row && r < len(lines); r++ {
+		line := []rune(lines[r])
+		end := len(line)
+		if r == row {
+			end = min(col, len(line))
+		}
+		for i := 0; i < end; i++ {
+			c := line[i]
+			next := rune(0)
+			if i+1 < len(line) {
+				next = line[i+1]
+			}
+			switch state {
+			case code:
+				switch {
+				case c == '-' && next == '-':
+					if r == row {
+						return true // a line comment runs to the end of the line
+					}
+					i = end // the rest of an earlier line
+				case c == '/' && next == '*':
+					state = block
+					i++
+				case (c == 'q' || c == 'Q') && next == '\'' && i+2 < len(line) && qStart(line, i):
+					qclose = line[i+2]
+					switch qclose {
+					case '[':
+						qclose = ']'
+					case '(':
+						qclose = ')'
+					case '{':
+						qclose = '}'
+					case '<':
+						qclose = '>'
+					}
+					state = qstr
+					i += 2
+				case c == '\'':
+					state = str
+				case c == '"':
+					state = ident
+				}
+			case str:
+				if c == '\'' {
+					if next == '\'' && i+1 < end {
+						i++ // '' inside a string
+					} else {
+						state = code
+					}
+				}
+			case qstr:
+				if c == qclose && next == '\'' {
+					state = code
+					i++
+				}
+			case ident:
+				if c == '"' {
+					state = code
+				}
+			case block:
+				if c == '*' && next == '/' {
+					state = code
+					i++
+				}
+			}
+		}
+	}
+	return state == block
+}
+
+// qStart: the q at line[i] starts a q'...' string (not the end of a
+// name), alone or after N (nq'...').
+func qStart(line []rune, i int) bool {
+	ident := func(j int) bool { return j >= 0 && isIdentRune(string(line[j])) }
+	if !ident(i - 1) {
+		return true
+	}
+	return (line[i-1] == 'n' || line[i-1] == 'N') && !ident(i-2)
 }
