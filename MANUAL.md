@@ -593,6 +593,28 @@ it, **c** copies it, **f** (after a rejection) inserts it and asks the AI
 to fix it with Oracle's error (the Shift-F6 preview), **Esc** drops it. The
 key can be changed (`ai_generate` in `[keys]`).
 
+**AI status (Shift-F8).** The page shows the profile in use (model,
+address, context window), whether the AI answers, the inline settings, the
+schema sent for the current connection and the log file. Below are the
+requests **waiting for an answer**, with their kind (`inline`, `fix`,
+`generate`, `warm` = loading the model), time running and what they are
+about, and the **recent** ones with their time and result. **↑↓** choose a
+waiting request, **s** stops waiting for it (a slow fix or SQL request, or
+a model that takes long to load), **S** stops all, **r** rereads the
+schema of the connection with the next request, **Esc** closes. `AI status`
+in the SQL panel opens it too. While a fix or SQL request is on its way,
+the status line names the key. The key can be changed (`ai_status` in
+`[keys]`).
+
+**AI log.** With `log_file` in `[ai]` (e.g. `"~/.local/state/sqlcli/ai.log"`)
+everything sent to the AI is appended to that file (created with mode 600):
+for each request its number, time, profile and kind, the schema
+description (written once while it doesn't change: `schema: the same as
+#12`), the text before and after the cursor or the instructions and the
+question, then the answer with the time it took, the error, or `stopped`.
+The log can grow quickly with inline suggestions on; empty (the default)
+writes nothing.
+
 **Metadata policy.** Local profiles always get the schema description. For
 Claude it is sent only with `send_metadata = true` (the default); a
 connection can opt out with `ai_send_metadata = false`, or switch AI off with
@@ -1292,6 +1314,7 @@ changed.
 | `explain` | `shift+f5` | explain plan of the statement at the cursor |
 | `ai_fix` | `shift+f6` | AI fixes the statement that failed |
 | `ai_generate` | `shift+f7` | AI writes SQL for the comment at the cursor |
+| `ai_status` | `shift+f8` | AI status: running requests (stop them), recent ones, log file |
 | `history` | `f6` | SQL history |
 | `run_all` | `f7` | run the whole SQL panel |
 | `rollback` | `f8` | rollback |

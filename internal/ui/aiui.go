@@ -49,6 +49,9 @@ func (m *Model) setAI(use string) tea.Cmd {
 		m.setStatus("AI: "+err.Error(), true)
 		return nil
 	}
+	if m.aiMon != nil {
+		p = m.aiMon.Wrap(p) // the status page and the log see every request
+	}
 	m.aiProv, m.aiUse, m.aiBackoff, m.aiState = p, use, time.Time{}, 0
 	if m.aiSchema == nil {
 		m.aiSchema = ai.NewSchemaCache()
@@ -67,7 +70,9 @@ func (m *Model) aiWarmed(msg aiWarmMsg) {
 	if msg.use != m.aiUse || m.aiProv == nil {
 		return
 	}
-	if msg.err != nil {
+	if errors.Is(msg.err, context.Canceled) {
+		m.setStatus(fmt.Sprintf("AI %s: loading the model stopped", msg.use), false)
+	} else if msg.err != nil {
 		m.aiState = -1
 		m.setStatus(fmt.Sprintf("AI %s: %s", msg.use, msg.err), true)
 	} else if !m.aiProv.External() { // a local model answered the warm-up
@@ -150,7 +155,7 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 			sendMeta = m.cfg.AI.SendMetadata
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(ai.WithLabel(context.Background(), "inline", ""), 90*time.Second)
 	m.aiCancel, m.aiPending = cancel, true
 	return func() tea.Msg {
 		defer cancel()
@@ -224,7 +229,7 @@ func (m *Model) aiStyle() lipgloss.Style {
 
 // ---- AI command in the SQL panel ----
 
-// isAICommand reports AI [gpu|cpu|claude|off].
+// isAICommand reports AI [gpu|cpu|claude|off|status].
 func isAICommand(stmt string) bool { return strings.EqualFold(db.FirstKeyword(stmt), "AI") }
 
 // aiCommand parses AI [profile]; "" asks for the current one.
@@ -234,10 +239,10 @@ func aiCommand(stmt string) (string, error) {
 		return "", nil
 	}
 	switch use := strings.ToLower(f[1]); use {
-	case "gpu", "cpu", "claude", "off":
+	case "gpu", "cpu", "claude", "off", "status":
 		return use, nil
 	}
-	return "", fmt.Errorf("usage: AI gpu|cpu|claude|off")
+	return "", fmt.Errorf("usage: AI gpu|cpu|claude|off|status")
 }
 
 // runAICommand shows (AI) or switches (AI gpu|cpu|claude|off) the profile.
@@ -246,6 +251,9 @@ func (m *Model) runAICommand(stmt string) tea.Cmd {
 	if err != nil {
 		m.setStatus(err.Error(), true)
 		return nil
+	}
+	if use == "status" {
+		return m.openAIStatus()
 	}
 	if use == "" {
 		now := m.aiUse

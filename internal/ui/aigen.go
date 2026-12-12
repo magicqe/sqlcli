@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -74,7 +75,7 @@ func (m *Model) aiGenerate() tea.Cmd {
 		m.setStatus("AI is off: AI gpu, AI cpu or AI claude in the SQL panel switches it on", true)
 		return nil
 	case m.aiPending:
-		m.setStatus("The AI is still busy with the previous request", true)
+		m.setStatus("The AI is still busy with the previous request ("+m.keyLabel("ai_status")+": AI status, stop it)", true)
 		return nil
 	}
 	if req, last, ok := commentRequest(m.ed.Lines(), m.ed.CursorRow()); ok {
@@ -109,10 +110,10 @@ func (m *Model) startGenerate(request string, after int) tea.Cmd {
 			sendMeta = m.cfg.AI.SendMetadata
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ai.WithLabel(context.Background(), "generate", request), 5*time.Minute)
 	m.aiCancel, m.aiPending = cancel, true
 	m.aiSeq++
-	m.setStatus(fmt.Sprintf("Asking AI %s to write the SQL...", m.aiUse), false)
+	m.setStatus(fmt.Sprintf("Asking AI %s to write the SQL... (%s: AI status, stop)", m.aiUse, m.keyLabel("ai_status")), false)
 	return func() tea.Msg {
 		defer cancel()
 		schema := ""
@@ -138,6 +139,9 @@ func (m *Model) startGenerate(request string, after int) tea.Cmd {
 func (m *Model) aiGenerated(msg aiGenMsg) {
 	m.aiPending, m.aiCancel = false, nil
 	switch {
+	case errors.Is(msg.err, context.Canceled):
+		m.setStatus("AI SQL stopped", false)
+		return
 	case msg.err != nil:
 		m.aiState = -1
 		m.setStatus(fmt.Sprintf("AI %s: %s", msg.profile, firstLine(db.CleanError(msg.err))), true)

@@ -51,11 +51,12 @@ const (
 	modeRecord
 	modeConnView
 	modeSessions
-	modeText    // the text editor panel (CLOB values)
-	modeReplace // search and replace: asking at each match
-	modeImport  // the import preview (tree Shift-I)
-	modeAIFix   // the AI fix preview (Shift-F6)
-	modeAIGen   // the generated SQL preview (Shift-F7)
+	modeText     // the text editor panel (CLOB values)
+	modeReplace  // search and replace: asking at each match
+	modeImport   // the import preview (tree Shift-I)
+	modeAIFix    // the AI fix preview (Shift-F6)
+	modeAIGen    // the generated SQL preview (Shift-F7)
+	modeAIStatus // the AI status page (Shift-F8)
 )
 
 type prompt struct {
@@ -182,6 +183,8 @@ type Model struct {
 	aiState        int             // 0 not known yet, 1 the last warm-up / request succeeded, -1 it failed
 	aiBackoff      time.Time       // after an error, no requests until then
 	aiSchema       *ai.SchemaCache // schema descriptions per connection
+	aiMon          *ai.Monitor     // running and recent AI requests, the AI log
+	aiStat         *aiStatusState  // the AI status page, in modeAIStatus
 	fix            *fixState       // the AI fix preview, in modeAIFix
 	gen            *genState       // the generated SQL preview, in modeAIGen
 	lastGenRequest string          // the last request for generated SQL
@@ -198,6 +201,8 @@ type Model struct {
 // New builds the UI model. initialConn, if non-empty, is connected at start.
 func New(cfg *config.Config, hist *history.Store, initialConn string) *Model {
 	m := &Model{cfg: cfg, hist: hist, showConns: cfg.UI.ShowConnections, showResults: true, showSQL: true}
+	m.aiMon = ai.NewMonitor()
+	m.aiMon.SetLog(cfg.AI.LogFile)
 	m.keymap, _ = cfg.KeyMap() // checked when the config was loaded
 	SetSelectionColor(cfg.UI.SelectionColor)
 	m.tab = m.newTab()
@@ -592,6 +597,8 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 						now = "off"
 					}
 					out.messages = append(out.messages, label(i, "AI profile: "+now+" (AI gpu|cpu|claude|off switches)"))
+				case use == "status":
+					out.aiUse = use // the page opens when the run ends
 				default:
 					out.aiUse = use
 					out.messages = append(out.messages, label(i, "AI profile: "+use))
@@ -982,6 +989,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case aiFixMsg:
 		return m, m.onTab(msg.tab, func() tea.Cmd { m.aiFixed(msg); return nil })
 
+	case aiStatusTickMsg:
+		return m, m.aiStatusTicked()
+
 	case aiWarmMsg:
 		m.aiWarmed(msg)
 		return m, nil
@@ -1123,7 +1133,10 @@ func (m *Model) execDone(msg execDoneMsg) (cmd tea.Cmd) {
 			m.status += "   " + m.keyLabel("ai_fix") + ": fix with AI"
 		}
 	}()
-	if msg.aiUse != "" { // the AI command switched the profile
+	if msg.aiUse == "status" { // AI status in a script
+		aiCmd := m.openAIStatus()
+		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
+	} else if msg.aiUse != "" { // the AI command switched the profile
 		aiCmd := m.setAI(msg.aiUse)
 		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
 	}
@@ -1287,6 +1300,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.updateAIFix(key)
 	case modeAIGen:
 		return m.updateAIGen(key)
+	case modeAIStatus:
+		return m.updateAIStatus(key)
 	case modeHelp:
 		if !m.scrollHelp(key) {
 			m.mode = modeNormal
@@ -1380,6 +1395,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 		return m.aiFix()
 	case "shift+f7": // the AI writes SQL for the comment at the cursor (or a request)
 		return m.aiGenerate()
+	case "shift+f8": // the AI status page: running requests (stop them), recent ones
+		return m.openAIStatus()
 	case "f7":
 		return m.execute(db.SplitStatements(m.ed.Text()))
 	case "f6":
@@ -2246,6 +2263,9 @@ func (m *Model) View() tea.View {
 	case modeAIGen:
 		v.SetContent(m.aiGenView())
 		return v
+	case modeAIStatus:
+		v.SetContent(m.aiStatusView())
+		return v
 	case modePrompt:
 		if m.prompt.back == modeText && m.text != nil { // a question from the text panel: over it
 			v.SetContent(m.textView())
@@ -2755,11 +2775,12 @@ const helpText = `
  F7          run whole buffer as script    ^W / ^O                delete word right / left
  Shift-F7    AI: SQL for a -- comment      ^J                     delete to end of line
  F8 / F9     rollback / commit             ^_ / ^^                undo / redo
- F10, ^K E   sessions (load / save)        ^K B / ^K K            mark block begin / end
- F12         object tree                   ^K C / ^K M / ^K Y     copy / move / delete block
- ^S          save session                  ^K A                   clear block marks
- Ctrl-arrows panel left/right/up/down      ^K F / ^L              find (options r c a) / find next
- Tab / S-Tab next / previous panel         ^R                     search and replace
+ Shift-F8    AI status (stop requests)     ^K B / ^K K            mark block begin / end
+ F10, ^K E   sessions (load / save)        ^K C / ^K M / ^K Y     copy / move / delete block
+ F12         object tree                   ^K A                   clear block marks
+ ^S          save session                  ^K F / ^L              find (options r c a) / find next
+ Ctrl-arrows panel left/right/up/down      ^R                     search and replace
+ Tab / S-Tab next / previous panel
  Esc         back to editor
  Ctrl-C      cancel running query / quit
  ^K X        quit
@@ -2809,6 +2830,7 @@ const helpText = `
  AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
              Shift-F6 preview: Enter replaces the statement, r replaces and runs it, c copies, Esc drops
              Shift-F7 preview (Oracle has parsed it): Enter inserts, r inserts and runs, f fixes, Esc drops
+             Shift-F8 / AI status: requests waiting for an answer (s stops one, S all), recent ones, the log file
 
  A statement ends with ';', a blank line, or a '/' line; only the one the cursor is in runs.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.

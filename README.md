@@ -45,7 +45,8 @@ in a searchable SQLite history.
 - **AI completion** – grey ghost-text suggestions while typing (Tab accepts),
   from a local model through Ollama (GPU or CPU) or Claude (also through a proxy),
   with the schema's tables, columns and foreign keys as context; Shift-F6 fixes the
-  statement that failed, Shift-F7 writes SQL for a `-- comment` (checked by Oracle's parser).
+  statement that failed, Shift-F7 writes SQL for a `-- comment` (checked by Oracle's parser);
+  Shift-F8 shows the running AI requests (stop them) and an optional log records what is sent.
 - **Import** – load CSV, TSV, XLSX or JSON files into a table, or into a new
   table created from the file (Shift-I in the object tree, or `IMPORT 'file' INTO table`),
   with a preview, in the tab's transaction; rows that don't fit go to a `.bad` file.

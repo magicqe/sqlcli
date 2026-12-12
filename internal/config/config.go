@@ -99,6 +99,7 @@ type AI struct {
 	Inline       bool     `toml:"inline"`           // ghost-text suggestions while typing
 	DelayMS      int      `toml:"delay_ms"`         // pause in typing before a suggestion is asked for
 	InComments   bool     `toml:"in_comments"`      // suggestions also while writing a -- or /* */ comment
+	LogFile      string   `toml:"log_file"`         // everything sent to the AI and its answers ("" = no log)
 	SendMetadata bool     `toml:"send_metadata"`    // send schema metadata to an external provider (Claude)
 	SendRows     bool     `toml:"send_sample_rows"` // send table data (not used yet; never by default)
 	MaxTables    int      `toml:"max_tables"`       // tables described in a request

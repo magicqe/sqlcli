@@ -49,7 +49,7 @@ func drain(m *Model, cmd tea.Cmd) {
 			continue
 		}
 		switch msg := c().(type) {
-		case nil, tickMsg:
+		case nil, tickMsg, aiStatusTickMsg: // timers that re-arm themselves
 		case tea.BatchMsg:
 			queue = append(queue, msg...)
 		default:

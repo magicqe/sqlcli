@@ -382,3 +382,15 @@ var stopWords = map[string]bool{"WITH": true, "FROM": true, "THAT": true, "THIS"
 	"SELECT": true, "GET": true, "THE": true, "AND": true, "FOR": true, "TOP": true, "BY": true, "PER": true, "ARE": true,
 	"WHO": true, "HOW": true, "MONTH": true, "YEAR": true, "WEEK": true, "DAY": true, "HOUR": true,
 	"MINUTE": true, "TODAY": true, "YESTERDAY": true, "TOTAL": true, "NUMBER": true, "COUNT": true, "MANY": true, "MUCH": true, "INTO": true, "FIND": true, "GIVE": true, "WITHOUT": true}
+
+// Cached reports whether a connection's schema is read, and its tables
+// and views with columns.
+func (s *SchemaCache) Cached(conn string) (int, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs := s.conns[conn]
+	if cs == nil {
+		return 0, false
+	}
+	return len(cs.cols), true
+}

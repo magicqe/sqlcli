@@ -211,3 +211,18 @@ func commentBlock(schema string) string {
 	}
 	return b.String()
 }
+
+// Describe is the model and address, for the AI status page.
+func (o *Ollama) Describe() string {
+	d := fmt.Sprintf("%s at %s", o.model, o.endpoint)
+	if o.numCtx > 0 {
+		d += fmt.Sprintf(", num_ctx %d", o.numCtx)
+	}
+	if o.cpu {
+		d += ", CPU only"
+	}
+	if o.keepAlive != "" {
+		d += ", keep_alive " + o.keepAlive
+	}
+	return d
+}

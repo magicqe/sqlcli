@@ -33,6 +33,7 @@ var KeyActions = []KeyAction{
 	{"explain", []string{"shift+f5"}, "explain plan of the statement at the cursor"},
 	{"ai_fix", []string{"shift+f6"}, "AI fixes the statement that failed"},
 	{"ai_generate", []string{"shift+f7"}, "AI writes SQL for the comment at the cursor"},
+	{"ai_status", []string{"shift+f8"}, "AI status: running requests (stop them), recent ones, log file"},
 	{"history", []string{"f6"}, "SQL history"},
 	{"run_all", []string{"f7"}, "run the whole SQL panel"},
 	{"rollback", []string{"f8"}, "rollback"},

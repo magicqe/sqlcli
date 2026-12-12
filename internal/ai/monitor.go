@@ -1,0 +1,283 @@
+package ai
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Monitor watches the requests sent to the AI: the running ones (which can
+// be stopped) and the recent ones for the AI status page, and, with a log
+// file, everything sent and received. Wrap puts a provider under it.
+type Monitor struct {
+	mu         sync.Mutex
+	next       int
+	running    []*Call
+	recent     []Call // newest first
+	logPath    string
+	lastSchema string // the schema last written to the log
+	lastSchID  int    // the request it was written with
+}
+
+// Call is one request to the AI.
+type Call struct {
+	ID       int
+	Profile  string // gpu, cpu, claude
+	Kind     string // inline, fix, generate, warm, ask
+	Summary  string // what it is about (one line)
+	Start    time.Time
+	Dur      time.Duration // when finished
+	Sent     int           // characters sent
+	Received int           // characters of the answer
+	Err      string        // "" = answered
+	Stopped  bool          // stopped from the status page
+	cancel   context.CancelFunc
+}
+
+// maxRecent is how many finished requests are kept.
+const maxRecent = 50
+
+func NewMonitor() *Monitor { return &Monitor{} }
+
+// SetLog sets the log file ("" = no log). A leading ~/ is the home directory.
+func (mon *Monitor) SetLog(path string) {
+	if strings.HasPrefix(path, "~/") {
+		if h, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(h, path[2:])
+		}
+	}
+	mon.mu.Lock()
+	mon.logPath, mon.lastSchema = path, ""
+	mon.mu.Unlock()
+}
+
+// LogPath is the log file ("" = none).
+func (mon *Monitor) LogPath() string {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	return mon.logPath
+}
+
+// Running returns the requests waiting for an answer, oldest first.
+func (mon *Monitor) Running() []Call {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	out := make([]Call, len(mon.running))
+	for i, c := range mon.running {
+		out[i] = *c
+	}
+	return out
+}
+
+// Recent returns the finished requests, newest first.
+func (mon *Monitor) Recent() []Call {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	return append([]Call(nil), mon.recent...)
+}
+
+// Stop stops waiting for a request's answer; false if it isn't running.
+func (mon *Monitor) Stop(id int) bool {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	for _, c := range mon.running {
+		if c.ID == id {
+			c.Stopped = true
+			c.cancel()
+			return true
+		}
+	}
+	return false
+}
+
+// StopAll stops every running request and returns how many.
+func (mon *Monitor) StopAll() int {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	for _, c := range mon.running {
+		c.Stopped = true
+		c.cancel()
+	}
+	return len(mon.running)
+}
+
+type labelKey struct{}
+
+// WithLabel names the request made with ctx for the status page and the
+// log: kind ("fix", "generate", "inline") and what it is about.
+func WithLabel(ctx context.Context, kind, summary string) context.Context {
+	return context.WithValue(ctx, labelKey{}, [2]string{kind, summary})
+}
+
+// begin registers a request; the returned context is cancelled by Stop.
+func (mon *Monitor) begin(ctx context.Context, profile, kind, summary string, sent int) (context.Context, *Call) {
+	if l, ok := ctx.Value(labelKey{}).([2]string); ok {
+		kind = l[0]
+		if l[1] != "" {
+			summary = l[1]
+		}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	mon.mu.Lock()
+	mon.next++
+	c := &Call{ID: mon.next, Profile: profile, Kind: kind, Summary: oneLineCut(summary, 200), Start: time.Now(), Sent: sent, cancel: cancel}
+	mon.running = append(mon.running, c)
+	mon.mu.Unlock()
+	return ctx, c
+}
+
+// end moves a request to the recent ones. A stopped request reports
+// context.Canceled whatever the provider returned.
+func (mon *Monitor) end(c *Call, answer string, err error) error {
+	c.cancel()
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	c.Dur, c.Received = time.Since(c.Start), len([]rune(answer))
+	if c.Stopped {
+		err = context.Canceled
+	}
+	if err != nil {
+		c.Err = err.Error()
+		if c.Stopped {
+			c.Err = "stopped"
+		} else if errors.Is(err, context.Canceled) {
+			c.Err = "cancelled (the text changed)"
+		}
+	}
+	for i, r := range mon.running {
+		if r == c {
+			mon.running = append(mon.running[:i], mon.running[i+1:]...)
+			break
+		}
+	}
+	mon.recent = append([]Call{*c}, mon.recent...)
+	if len(mon.recent) > maxRecent {
+		mon.recent = mon.recent[:maxRecent]
+	}
+	return err
+}
+
+// log appends to the log file (nothing without one). Called with mon.mu
+// not held.
+func (mon *Monitor) log(parts ...string) {
+	mon.mu.Lock()
+	path := mon.logPath
+	mon.mu.Unlock()
+	if path == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o700)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(p)
+		if !strings.HasSuffix(p, "\n") {
+			b.WriteByte('\n')
+		}
+	}
+	_, _ = f.WriteString(b.String())
+}
+
+func (mon *Monitor) logRequest(c *Call, sections ...string) {
+	parts := []string{fmt.Sprintf("===== %s #%d %s %s: %s =====", c.Start.Format("2006-01-02 15:04:05.000"), c.ID, c.Profile, c.Kind, c.Summary)}
+	for i := 0; i+1 < len(sections); i += 2 {
+		name, text := sections[i], sections[i+1]
+		if name == "schema" {
+			mon.mu.Lock()
+			same, prev := text == mon.lastSchema && text != "", mon.lastSchID
+			if !same {
+				mon.lastSchema, mon.lastSchID = text, c.ID
+			}
+			mon.mu.Unlock()
+			if same {
+				parts = append(parts, fmt.Sprintf("--- schema: the same as #%d ---", prev))
+				continue
+			}
+		}
+		if text == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("--- %s (%d chars) ---", name, len([]rune(text))), text)
+	}
+	mon.log(parts...)
+}
+
+func (mon *Monitor) logAnswer(c *Call, answer string, err error) {
+	head := fmt.Sprintf("----- #%d answer after %.2f s", c.ID, time.Since(c.Start).Seconds())
+	switch {
+	case c.Stopped:
+		mon.log(head + ": stopped from the status page -----")
+	case err != nil:
+		mon.log(head+": error -----", err.Error(), "")
+	default:
+		mon.log(head+fmt.Sprintf(" (%d chars) -----", len([]rune(answer))), answer, "")
+	}
+}
+
+// Wrap returns p watched by the monitor.
+func (mon *Monitor) Wrap(p Provider) Provider {
+	if p == nil {
+		return nil
+	}
+	return &watched{p: p, mon: mon}
+}
+
+type watched struct {
+	p   Provider
+	mon *Monitor
+}
+
+func (w *watched) Name() string   { return w.p.Name() }
+func (w *watched) External() bool { return w.p.External() }
+
+// Describe is the wrapped provider's model and address.
+func (w *watched) Describe() string { return Describe(w.p) }
+
+func (w *watched) Complete(ctx context.Context, r Request) (string, error) {
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), len([]rune(r.Prefix+r.Suffix+r.Schema)))
+	w.mon.logRequest(c, "schema", r.Schema, "before the cursor", r.Prefix, "after the cursor", r.Suffix)
+	out, err := w.p.Complete(ctx, r)
+	w.mon.logAnswer(c, out, err)
+	return out, w.mon.end(c, out, err)
+}
+
+func (w *watched) Ask(ctx context.Context, system, question string) (string, error) {
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "ask", firstLine(question), len([]rune(system+question)))
+	w.mon.logRequest(c, "system", system, "question", question)
+	out, err := w.p.Ask(ctx, system, question)
+	w.mon.logAnswer(c, out, err)
+	return out, w.mon.end(c, out, err)
+}
+
+func (w *watched) Warm(ctx context.Context) error {
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "warm", "loading the model", 0)
+	w.mon.logRequest(c)
+	err := w.p.Warm(ctx)
+	w.mon.logAnswer(c, "", err)
+	return w.mon.end(c, "", err)
+}
+
+// Describe is a provider's model and address ("" if it doesn't say).
+func Describe(p Provider) string {
+	if d, ok := p.(interface{ Describe() string }); ok {
+		return d.Describe()
+	}
+	return ""
+}
+
+func oneLineCut(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}

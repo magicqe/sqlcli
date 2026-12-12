@@ -24,6 +24,7 @@ import (
 type Claude struct {
 	client    anthropic.Client
 	model     string
+	base      string                           // the proxy or API address ("" = Anthropic's)
 	effort    anthropic.BetaOutputConfigEffort // inline completion
 	fixEffort anthropic.BetaOutputConfigEffort // questions (fixing errors, generating SQL)
 	fallbacks atomic.Bool                      // server-side refusal fallbacks (off once the proxy rejects them)
@@ -92,7 +93,7 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if fixEffort == "" {
 		fixEffort = anthropic.BetaOutputConfigEffortMedium
 	}
-	cl := &Claude{client: anthropic.NewClient(opts...), model: model, effort: effort, fixEffort: fixEffort}
+	cl := &Claude{client: anthropic.NewClient(opts...), model: model, base: base, effort: effort, fixEffort: fixEffort}
 	cl.fallbacks.Store(true)
 	return cl, nil
 }
@@ -171,4 +172,13 @@ func rejectsFallbacks(err error) bool {
 	}
 	s := strings.ToLower(err.Error())
 	return strings.Contains(s, "fallback") || strings.Contains(s, "beta")
+}
+
+// Describe is the model and address, for the AI status page.
+func (c *Claude) Describe() string {
+	base := c.base
+	if base == "" {
+		base = "api.anthropic.com"
+	}
+	return fmt.Sprintf("%s via %s, effort %s (fixes and SQL: %s)", c.model, base, c.effort, c.fixEffort)
 }

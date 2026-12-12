@@ -320,3 +320,68 @@ func TestAINotInComments(t *testing.T) {
 		t.Fatalf("in_comments: %d request(s), ghost %q", len(f.reqs), m.ed.Ghost())
 	}
 }
+
+// blockingAI waits on Ask until its request is stopped.
+type blockingAI struct {
+	fakeAI
+	started chan struct{}
+}
+
+func (b *blockingAI) Ask(ctx context.Context, _, _ string) (string, error) {
+	close(b.started)
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestAIStatusPage(t *testing.T) {
+	m, _ := aiModel("")
+	b := &blockingAI{started: make(chan struct{})}
+	m.aiProv = m.aiMon.Wrap(b)
+	m.aiState = 1
+	done := make(chan error)
+	go func() {
+		_, err := m.aiProv.Ask(ai.WithLabel(context.Background(), "generate", "top 10 interfaces by speed"), "sys", "q")
+		done <- err
+	}()
+	<-b.started
+	press(m, key(tea.KeyF8, tea.ModShift))
+	if m.mode != modeAIStatus {
+		t.Fatalf("mode %v", m.mode)
+	}
+	s := screen(m)
+	for _, want := range []string{"AI status", "Profile", "Waiting for an answer (1)", "generate", "top 10 interfaces by speed", "answering", "off (log_file in [ai])"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("%q missing:\n%s", want, s)
+		}
+	}
+	press(m, key('s'))
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("stop: %v", err)
+	}
+	s = screen(m)
+	if !strings.Contains(s, "Waiting for an answer (0)") || !strings.Contains(s, "stopped") {
+		t.Fatalf("after stop:\n%s", s)
+	}
+	press(m, key(tea.KeyEscape))
+	if m.mode != modeNormal {
+		t.Fatalf("esc: mode %v", m.mode)
+	}
+
+	// the stopped request comes back as cancelled: no red label, no error
+	m.aiPending = true
+	m.aiGenerated(aiGenMsg{err: context.Canceled, profile: "gpu"})
+	if m.aiState != 1 || m.aiPending || !strings.Contains(m.status, "stopped") {
+		t.Fatalf("state %d, status %q", m.aiState, m.status)
+	}
+	m.aiFixed(aiFixMsg{err: context.Canceled, profile: "gpu"})
+	if m.aiState != 1 || !strings.Contains(m.status, "AI fix stopped") {
+		t.Fatalf("fix: state %d, status %q", m.aiState, m.status)
+	}
+
+	// AI status in the SQL panel opens the page too
+	m.ed.SetText("AI status")
+	press(m, key(tea.KeyF5))
+	if m.mode != modeAIStatus {
+		t.Fatalf("AI status command: mode %v, status %q", m.mode, m.status)
+	}
+}
