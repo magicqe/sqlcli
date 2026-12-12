@@ -2830,7 +2830,7 @@ const helpText = `
  AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
              Shift-F6 preview: Enter replaces the statement, r replaces and runs it, c copies, Esc drops
              Shift-F7 preview (Oracle has parsed it): Enter inserts, r inserts and runs, f fixes, Esc drops
-             Shift-F8 / AI status: requests waiting for an answer (s stops one, S all), recent ones, the log file
+             Shift-F8 / AI status: requests waiting for an answer (s stops one, S all), recent ones (Enter: what was sent)
 
  A statement ends with ';', a blank line, or a '/' line; only the one the cursor is in runs.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.

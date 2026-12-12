@@ -8,7 +8,7 @@ All notable changes to sqlcli. The format follows
 ### Added
 
 - **AI completion**: ghost-text suggestions while typing (Tab accepts, Esc drops) from a local model through Ollama on the GPU or CPU, or from Claude (API key and proxy address from the environment or Claude Code's `settings.json`); schema context (names, columns, foreign keys) per connection; `AI gpu|cpu|claude|off` switches; `[ai]` settings with a metadata policy and per-connection switches.
-- **AI status** (Shift-F8, or `AI status`): the profile, the requests waiting for an answer (s stops one, S all) and the recent ones with time and result.
+- **AI status** (Shift-F8, or `AI status`): the profile, whether the schema is sent, the requests waiting for an answer (s stops one, S all) and the recent ones with time and result; Enter shows what a request sent (instructions, schema, text or question) and the answer.
 - **AI log**: `log_file` in `[ai]` records everything sent to the AI and its answers.
 - `generate_effort` in `[ai.claude]` (default medium): Claude's effort for writing SQL (Shift-F7), apart from `fix_effort`.
 - `in_comments` in `[ai]` (default false): no inline suggestions while writing a `--` or `/* */` comment.

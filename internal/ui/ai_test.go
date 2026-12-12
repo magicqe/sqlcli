@@ -362,6 +362,36 @@ func TestAIStatusPage(t *testing.T) {
 	if !strings.Contains(s, "Waiting for an answer (0)") || !strings.Contains(s, "stopped") {
 		t.Fatalf("after stop:\n%s", s)
 	}
+	for _, want := range []string{"Send schema   yes (a local model always gets it)", "Max tables    30", "Schema        no connection", "Last schema   nothing yet"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("%q missing:\n%s", want, s)
+		}
+	}
+	// a request with a schema: the page names it, Enter shows what was sent
+	if _, err := m.aiProv.Complete(ai.WithLabel(context.Background(), "inline", ""), ai.Request{Prefix: "select * from emp ", Schema: "TABLE EMP (ID NUMBER)"}); err != nil {
+		t.Fatal(err)
+	}
+	m.Update(aiStatusTickMsg{})
+	s = screen(m)
+	if !strings.Contains(s, "Last schema   #2 inline, 21 chars") {
+		t.Fatalf("last schema:\n%s", s)
+	}
+	press(m, key(tea.KeyDown)) // from the stopped #1 to ... the list is #2, #1 (newest first)
+	press(m, key(tea.KeyUp))
+	press(m, key(tea.KeyEnter))
+	s = screen(m)
+	for _, want := range []string{"AI request #2", "Schema (21 chars)", "TABLE EMP (ID NUMBER)", "Before the cursor (18 chars)", "select * from emp", "Answer after"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("detail: %q missing:\n%s", want, s)
+		}
+	}
+	press(m, key(tea.KeyEscape)) // back to the list
+	press(m, key(tea.KeyDown))
+	press(m, key(tea.KeyEnter))
+	if s = screen(m); !strings.Contains(s, "AI request #1") || !strings.Contains(s, "Answer: stopped after") || !strings.Contains(s, "Question (1 chars)") {
+		t.Fatalf("stopped detail:\n%s", s)
+	}
+	press(m, key(tea.KeyEscape))
 	press(m, key(tea.KeyEscape))
 	if m.mode != modeNormal {
 		t.Fatalf("esc: mode %v", m.mode)

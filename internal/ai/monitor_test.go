@@ -68,7 +68,7 @@ func TestMonitor(t *testing.T) {
 	log := string(b)
 	for _, want := range []string{"#1 gpu inline: …select 1", "--- schema (21 chars) ---\nTABLE EMP (ID NUMBER)", "--- before the cursor (9 chars) ---\nselect 1 ",
 		"----- #1 answer after", "(9 chars) -----\nfrom dual", "--- schema: the same as #1 ---", "#3 gpu generate: top 10 interfaces",
-		"--- system (14 chars) ---\nYou write SQL.", "--- question (26 chars) ---\nRequest: top 10 interfaces", ": stopped from the status page -----"} {
+		"--- instructions (14 chars) ---\nYou write SQL.", "--- question (26 chars) ---\nRequest: top 10 interfaces", ": stopped from the status page -----"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("log lacks %q:\n%s", want, log)
 		}

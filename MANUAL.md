@@ -597,12 +597,16 @@ over harder queries, which takes longer and costs more; `low` is quickest).
 Local models have no effort setting.
 
 **AI status (Shift-F8).** The page shows the profile in use (model,
-address, context window), whether the AI answers, the inline settings, the
-schema sent for the current connection and the log file. Below are the
-requests **waiting for an answer**, with their kind (`inline`, `fix`,
-`generate`, `warm` = loading the model), time running and what they are
-about, and the **recent** ones with their time and result. **↑↓** choose a
-waiting request, **s** stops waiting for it (a slow fix or SQL request, or
+address, context window or efforts, one per line), whether the AI answers,
+the inline settings, whether the schema is sent (and which setting decides
+it), `max_tables`, the schema read for the current connection, the last
+request that sent a schema, and the log file. Below are the requests
+**waiting for an answer**, with their kind (`inline`, `fix`, `generate`,
+`warm` = loading the model), time running and what they are about, and the
+**recent** ones with their time and result. **↑↓** choose a request,
+**Enter** shows exactly what was sent — the instructions, the schema, the
+text before and after the cursor or the question — and the answer (Esc goes
+back), **s** stops waiting for a running one (a slow fix or SQL request, or
 a model that takes long to load), **S** stops all, **r** rereads the
 schema of the connection with the next request, **Esc** closes. `AI status`
 in the SQL panel opens it too. While a fix or SQL request is on its way,

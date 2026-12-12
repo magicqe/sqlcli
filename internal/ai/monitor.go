@@ -36,6 +36,8 @@ type Call struct {
 	Received int           // characters of the answer
 	Err      string        // "" = answered
 	Stopped  bool          // stopped from the status page
+	Request  []Detail      // what was sent: schema, text before / after the cursor, or instructions and question
+	Answer   string        // the answer (when finished)
 	cancel   context.CancelFunc
 }
 
@@ -114,8 +116,17 @@ func WithLabel(ctx context.Context, kind, summary string) context.Context {
 	return context.WithValue(ctx, labelKey{}, [2]string{kind, summary})
 }
 
-// begin registers a request; the returned context is cancelled by Stop.
-func (mon *Monitor) begin(ctx context.Context, profile, kind, summary string, sent int) (context.Context, *Call) {
+// begin registers a request (its parts: name, text, ...); the returned
+// context is cancelled by Stop.
+func (mon *Monitor) begin(ctx context.Context, profile, kind, summary string, parts ...string) (context.Context, *Call) {
+	var req []Detail
+	sent := 0
+	for i := 0; i+1 < len(parts); i += 2 {
+		if parts[i+1] != "" {
+			req = append(req, Detail{parts[i], parts[i+1]})
+			sent += len([]rune(parts[i+1]))
+		}
+	}
 	if l, ok := ctx.Value(labelKey{}).([2]string); ok {
 		kind = l[0]
 		if l[1] != "" {
@@ -125,7 +136,7 @@ func (mon *Monitor) begin(ctx context.Context, profile, kind, summary string, se
 	ctx, cancel := context.WithCancel(ctx)
 	mon.mu.Lock()
 	mon.next++
-	c := &Call{ID: mon.next, Profile: profile, Kind: kind, Summary: oneLineCut(summary, 200), Start: time.Now(), Sent: sent, cancel: cancel}
+	c := &Call{ID: mon.next, Profile: profile, Kind: kind, Summary: oneLineCut(summary, 200), Start: time.Now(), Sent: sent, Request: req, cancel: cancel}
 	mon.running = append(mon.running, c)
 	mon.mu.Unlock()
 	return ctx, c
@@ -137,7 +148,7 @@ func (mon *Monitor) end(c *Call, answer string, err error) error {
 	c.cancel()
 	mon.mu.Lock()
 	defer mon.mu.Unlock()
-	c.Dur, c.Received = time.Since(c.Start), len([]rune(answer))
+	c.Dur, c.Received, c.Answer = time.Since(c.Start), len([]rune(answer)), answer
 	if c.Stopped {
 		err = context.Canceled
 	}
@@ -187,10 +198,10 @@ func (mon *Monitor) log(parts ...string) {
 	_, _ = f.WriteString(b.String())
 }
 
-func (mon *Monitor) logRequest(c *Call, sections ...string) {
+func (mon *Monitor) logRequest(c *Call) {
 	parts := []string{fmt.Sprintf("===== %s #%d %s %s: %s =====", c.Start.Format("2006-01-02 15:04:05.000"), c.ID, c.Profile, c.Kind, c.Summary)}
-	for i := 0; i+1 < len(sections); i += 2 {
-		name, text := sections[i], sections[i+1]
+	for _, d := range c.Request {
+		name, text := d.Name, d.Value
 		if name == "schema" {
 			mon.mu.Lock()
 			same, prev := text == mon.lastSchema && text != "", mon.lastSchID
@@ -243,23 +254,27 @@ func (w *watched) External() bool { return w.p.External() }
 func (w *watched) Details() []Detail { return Details(w.p) }
 
 func (w *watched) Complete(ctx context.Context, r Request) (string, error) {
-	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), len([]rune(r.Prefix+r.Suffix+r.Schema)))
-	w.mon.logRequest(c, "schema", r.Schema, "before the cursor", r.Prefix, "after the cursor", r.Suffix)
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), "schema", r.Schema, "before the cursor", r.Prefix, "after the cursor", r.Suffix)
+	w.mon.logRequest(c)
 	out, err := w.p.Complete(ctx, r)
 	w.mon.logAnswer(c, out, err)
 	return out, w.mon.end(c, out, err)
 }
 
 func (w *watched) Ask(ctx context.Context, system, question string) (string, error) {
-	ctx, c := w.mon.begin(ctx, w.p.Name(), "ask", firstLine(question), len([]rune(system+question)))
-	w.mon.logRequest(c, "system", system, "question", question)
+	instr, schema := system, ""
+	if i := strings.Index(system, "\n\nSchema:\n"); i >= 0 { // Fix and Generate append the schema
+		instr, schema = system[:i], system[i+len("\n\nSchema:\n"):]
+	}
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "ask", firstLine(question), "instructions", instr, "schema", schema, "question", question)
+	w.mon.logRequest(c)
 	out, err := w.p.Ask(ctx, system, question)
 	w.mon.logAnswer(c, out, err)
 	return out, w.mon.end(c, out, err)
 }
 
 func (w *watched) Warm(ctx context.Context) error {
-	ctx, c := w.mon.begin(ctx, w.p.Name(), "warm", "loading the model", 0)
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "warm", "loading the model")
 	w.mon.logRequest(c)
 	err := w.p.Warm(ctx)
 	w.mon.logAnswer(c, "", err)

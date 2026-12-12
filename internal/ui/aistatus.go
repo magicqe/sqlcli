@@ -12,12 +12,15 @@ import (
 )
 
 // The AI status page (Shift-F8): the profile in use, the requests waiting
-// for an answer (s stops one, S all), the recent ones and the log file.
+// for an answer (s stops one, S all), the recent ones (Enter shows what was
+// sent and the answer) and the log file.
 
 type aiStatusState struct {
-	sel int    // the selected running request
-	top int    // first line shown
-	msg string // the result of the last key
+	selID  int      // the selected request (by number: the lists move)
+	top    int      // first line shown
+	msg    string   // the result of the last key
+	detail *ai.Call // the request shown in full (Enter)
+	dtop   int      // first line of the detail shown
 }
 
 type aiStatusTickMsg struct{}
@@ -40,26 +43,80 @@ func (m *Model) aiStatusTicked() tea.Cmd {
 	return aiStatusTick()
 }
 
+// aiCalls are the running requests (oldest first) and then the recent
+// ones (newest first), and the index of the selected one.
+func (m *Model) aiCalls() ([]ai.Call, int, int) {
+	running := m.aiMon.Running()
+	all := append(running, m.aiMon.Recent()...)
+	sel := 0
+	for i, c := range all {
+		if c.ID == m.aiStat.selID {
+			sel = i
+		}
+	}
+	if len(all) > 0 {
+		m.aiStat.selID = all[sel].ID
+	}
+	return all, len(running), sel
+}
+
 func (m *Model) updateAIStatus(key string) tea.Cmd {
 	st := m.aiStat
-	running := m.aiMon.Running()
-	st.sel = min(max(st.sel, 0), max(len(running)-1, 0))
+	page := max(m.h-4, 1)
+	if st.detail != nil { // the request in full
+		switch key {
+		case "esc", "q", "enter", "backspace", "left":
+			st.detail = nil
+		case "up", "k":
+			st.dtop--
+		case "down", "j":
+			st.dtop++
+		case "pgup":
+			st.dtop -= page
+		case "pgdown", " ":
+			st.dtop += page
+		case "home":
+			st.dtop = 0
+		case "end":
+			st.dtop = 1 << 30
+		case "ctrl+c":
+			m.aiStat, m.mode = nil, modeNormal
+		}
+		return nil
+	}
+	all, nRun, sel := m.aiCalls()
 	switch key {
-	case "esc", "q", "ctrl+c", "enter", "shift+f8":
+	case "esc", "q", "ctrl+c", "shift+f8":
 		m.aiStat, m.mode = nil, modeNormal
 	case "up", "k":
-		st.sel = max(st.sel-1, 0)
+		if sel > 0 {
+			st.selID = all[sel-1].ID
+		}
 	case "down", "j":
-		st.sel = min(st.sel+1, max(len(running)-1, 0))
+		if sel+1 < len(all) {
+			st.selID = all[sel+1].ID
+		}
+	case "home":
+		if len(all) > 0 {
+			st.selID = all[0].ID
+		}
 	case "pgup":
-		st.top = max(st.top-max(m.h-4, 1), 0)
+		st.top = max(st.top-page, 0)
 	case "pgdown":
-		st.top += max(m.h-4, 1)
+		st.top += page
+	case "enter", "right":
+		if len(all) > 0 {
+			c := all[sel]
+			st.detail, st.dtop = &c, 0
+		}
 	case "s", "delete", "x":
-		if len(running) == 0 {
-			st.msg = "Nothing is running"
-		} else if c := running[st.sel]; m.aiMon.Stop(c.ID) {
-			st.msg = fmt.Sprintf("Stopped #%d (%s)", c.ID, c.Kind)
+		switch {
+		case nRun == 0:
+			st.msg = "Nothing is waiting for an answer"
+		case sel >= nRun:
+			st.msg = fmt.Sprintf("#%d has finished", all[sel].ID)
+		case m.aiMon.Stop(all[sel].ID):
+			st.msg = fmt.Sprintf("Stopped #%d (%s)", all[sel].ID, all[sel].Kind)
 		}
 	case "S":
 		st.msg = fmt.Sprintf("Stopped %d request(s)", m.aiMon.StopAll())
@@ -74,8 +131,63 @@ func (m *Model) updateAIStatus(key string) tea.Cmd {
 	return nil
 }
 
+// aiDetailView is one request in full: what was sent and the answer.
+func (m *Model) aiDetailView() string {
+	st := m.aiStat
+	c := st.detail
+	var lines []string
+	head := func(s string) { lines = append(lines, treeGroupStyle.Render(s)) }
+	width := max(m.w-8, 20)
+	body := func(s string) { // long lines (a table's columns) wrap
+		for _, l := range strings.Split(strings.ReplaceAll(s, "\t", "    "), "\n") {
+			for i, part := range strings.Split(ansi.Wordwrap(l, width, " ,"), "\n") {
+				if i > 0 {
+					part = "    " + part
+				}
+				lines = append(lines, "  "+part)
+			}
+		}
+		lines = append(lines, "")
+	}
+	lines = append(lines, fmt.Sprintf("#%d %s %s, started %s, %d chars sent", c.ID, c.Profile, c.Kind, c.Start.Format("15:04:05"), c.Sent), "")
+	if len(c.Request) == 0 {
+		lines = append(lines, treeDimStyle.Render("  nothing sent (loading the model)"), "")
+	}
+	for _, d := range c.Request {
+		head(fmt.Sprintf("%s (%d chars)", strings.ToUpper(d.Name[:1])+d.Name[1:], len([]rune(d.Value))))
+		body(d.Value)
+	}
+	switch {
+	case c.Dur == 0:
+		head("Answer: still waiting")
+	case c.Stopped:
+		head(fmt.Sprintf("Answer: stopped after %.1f s", c.Dur.Seconds()))
+	case c.Err != "":
+		head(fmt.Sprintf("Answer: error after %.1f s", c.Dur.Seconds()))
+		body(errStyle.Render(c.Err))
+	default:
+		head(fmt.Sprintf("Answer after %.1f s (%d chars)", c.Dur.Seconds(), c.Received))
+		body(c.Answer)
+	}
+	vis := max(m.h-3, 1)
+	st.dtop = min(max(st.dtop, 0), max(len(lines)-vis, 0))
+	shown := lines[st.dtop:]
+	if len(shown) > vis {
+		shown = shown[:vis]
+	}
+	for i := range shown {
+		shown[i] = ansi.Truncate(shown[i], max(m.w-4, 1), "…")
+	}
+	title := fmt.Sprintf("AI request #%d — lines %d-%d of %d", c.ID, st.dtop+1, st.dtop+len(shown), len(lines))
+	hint := " " + hintKey.Render("↑↓ PgUp PgDn Home End") + hintText.Render(" scroll  ") + hintKey.Render("Esc") + hintText.Render(" back to the list")
+	return box(title, strings.Join(shown, "\n"), m.w, m.h-1, true) + "\n" + ansi.Truncate(hint, m.w, "")
+}
+
 func (m *Model) aiStatusView() string {
 	st := m.aiStat
+	if st.detail != nil {
+		return m.aiDetailView()
+	}
 	var lines []string
 	field := func(name, value string) {
 		lines = append(lines, treeGroupStyle.Render(fmt.Sprintf("%-13s", name))+" "+value)
@@ -110,27 +222,26 @@ func (m *Model) aiStatusView() string {
 		}
 	}
 	field("Inline", inline)
-	meta := "no connection"
-	if m.conn != nil {
-		send := true
-		if m.aiProv != nil && m.aiProv.External() {
-			send = m.cfg.AI.SendMetadata
-			if i := m.connIndex(m.conn.Name); i >= 0 {
-				send = m.cfg.Connections[i].AIMetadata(m.cfg.AI.SendMetadata)
-			}
-		}
-		if send {
-			meta = fmt.Sprintf("%s: sent (max_tables %d)", m.conn.Name, m.cfg.AI.MaxTables)
-			if n, ok := m.aiSchema.Cached(m.conn.Name); ok {
-				meta += fmt.Sprintf(", %d tables and views read", n)
-			} else {
-				meta += ", not read yet"
-			}
+	field("Send schema", m.aiSendSchema())
+	field("Max tables", fmt.Sprintf("%d (a schema with no more tables is described whole for SQL)", m.cfg.AI.MaxTables))
+	switch {
+	case m.conn == nil:
+		field("Schema", "no connection")
+	default:
+		if n, ok := m.aiSchema.Cached(m.conn.Name); ok {
+			field("Schema", fmt.Sprintf("%s: %d tables and views read", m.conn.Name, n))
 		} else {
-			meta = m.conn.Name + ": not sent (send_metadata / ai_send_metadata = false)"
+			field("Schema", m.conn.Name+": not read yet (read with the first request)")
 		}
 	}
-	field("Schema", meta)
+	last := "nothing yet"
+	for _, c := range append(m.aiMon.Running(), m.aiMon.Recent()...) {
+		if v := schemaPart(c); v != "" {
+			last = fmt.Sprintf("#%d %s, %d chars", c.ID, c.Kind, len([]rune(v))) + treeDimStyle.Render("   (Enter on it shows it)")
+			break
+		}
+	}
+	field("Last schema", last)
 	if p := m.aiMon.LogPath(); p != "" {
 		field("Log file", p)
 	} else {
@@ -138,26 +249,28 @@ func (m *Model) aiStatusView() string {
 	}
 	lines = append(lines, "")
 
-	running := m.aiMon.Running()
-	st.sel = min(max(st.sel, 0), max(len(running)-1, 0))
-	lines = append(lines, treeGroupStyle.Render(fmt.Sprintf("Waiting for an answer (%d)", len(running))))
-	if len(running) == 0 {
+	all, nRun, sel := m.aiCalls()
+	selLine := 0
+	row := func(i int, c ai.Call, d time.Duration, res string) {
+		mark := "  "
+		if i == sel {
+			mark, selLine = hintKey.Render("> "), len(lines)
+		}
+		lines = append(lines, mark+callLine(c, d, res))
+	}
+	lines = append(lines, treeGroupStyle.Render(fmt.Sprintf("Waiting for an answer (%d)", nRun)))
+	if nRun == 0 {
 		lines = append(lines, treeDimStyle.Render("  nothing"))
 	}
-	for i, c := range running {
-		mark := "  "
-		if i == st.sel {
-			mark = hintKey.Render("> ")
-		}
-		lines = append(lines, mark+callLine(c, time.Since(c.Start), ""))
+	for i, c := range all[:nRun] {
+		row(i, c, time.Since(c.Start), "")
 	}
 	lines = append(lines, "")
-	recent := m.aiMon.Recent()
 	lines = append(lines, treeGroupStyle.Render("Recent")+treeDimStyle.Render("  (newest first)"))
-	if len(recent) == 0 {
+	if len(all) == nRun {
 		lines = append(lines, treeDimStyle.Render("  nothing yet"))
 	}
-	for _, c := range recent {
+	for i, c := range all[nRun:] {
 		res := fmt.Sprintf("ok, %d chars", c.Received)
 		switch {
 		case c.Stopped:
@@ -165,21 +278,55 @@ func (m *Model) aiStatusView() string {
 		case c.Err != "":
 			res = errStyle.Render(firstLine(c.Err))
 		}
-		lines = append(lines, "  "+callLine(c, c.Dur, res))
+		row(nRun+i, c, c.Dur, res)
 	}
 
 	vis := max(m.h-3, 1)
+	if len(all) > 0 { // keep the selected request in view
+		st.top = min(st.top, selLine)
+		st.top = max(st.top, selLine-vis+1)
+	}
 	st.top = min(max(st.top, 0), max(len(lines)-vis, 0))
 	for i := range lines {
 		lines[i] = ansi.Truncate(lines[i], max(m.w-4, 1), "…")
 	}
-	hint := " " + hintKey.Render("↑↓") + hintText.Render(" choose  ") + hintKey.Render("s") + hintText.Render(" stop it  ") +
+	hint := " " + hintKey.Render("↑↓") + hintText.Render(" choose  ") + hintKey.Render("Enter") + hintText.Render(" what was sent  ") +
+		hintKey.Render("s") + hintText.Render(" stop it  ") +
 		hintKey.Render("S") + hintText.Render(" stop all  ") + hintKey.Render("r") + hintText.Render(" reread the schema  ") +
 		hintKey.Render("PgUp PgDn") + hintText.Render(" scroll  ") + hintKey.Render("Esc") + hintText.Render(" close")
 	if st.msg != "" {
 		hint = " " + st.msg + "   " + hint
 	}
 	return box("AI status", strings.Join(lines[st.top:], "\n"), m.w, m.h-1, true) + "\n" + ansi.Truncate(hint, m.w, "")
+}
+
+// aiSendSchema says whether the schema goes with requests, and why.
+func (m *Model) aiSendSchema() string {
+	if m.aiProv != nil && !m.aiProv.External() {
+		return "yes (a local model always gets it)"
+	}
+	if m.conn != nil {
+		if i := m.connIndex(m.conn.Name); i >= 0 && m.cfg.Connections[i].AISendMeta != nil {
+			if *m.cfg.Connections[i].AISendMeta {
+				return "yes (ai_send_metadata = true for " + m.conn.Name + ")"
+			}
+			return "no (ai_send_metadata = false for " + m.conn.Name + ")"
+		}
+	}
+	if m.cfg.AI.SendMetadata {
+		return "yes (send_metadata = true)"
+	}
+	return "no (send_metadata = false)"
+}
+
+// schemaPart is the schema a request sent ("" = none).
+func schemaPart(c ai.Call) string {
+	for _, d := range c.Request {
+		if d.Name == "schema" {
+			return d.Value
+		}
+	}
+	return ""
 }
 
 // callLine is one request: number, start, kind, profile, time, result, what.
