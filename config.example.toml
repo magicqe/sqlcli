@@ -37,17 +37,20 @@
   delay_ms = 500            # pause in typing before a suggestion is asked for
   send_metadata = true      # schema description to an external provider (Claude); local models always get it
   send_sample_rows = false  # table data: never sent
-  max_tables = 30           # tables described in full in a request
+  max_tables = 30           # tables described in full (columns, comments, foreign keys); a schema
+                            # with no more tables than this is described whole for Shift-F7
 
 [ai.gpu]                    # local model on the graphics card (Ollama)
   endpoint = "http://localhost:11434"
   model = "qwen3-coder:30b"
   keep_alive = "30m"
+  num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
 
 [ai.cpu]                    # the same, on the CPU only (num_gpu = 0)
   endpoint = "http://localhost:11434"
   model = "qwen3-coder:30b"
   keep_alive = "30m"
+  num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
 
 [ai.claude]                 # Claude, directly or through a proxy
   model = "claude-opus-5-5"

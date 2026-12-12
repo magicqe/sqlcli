@@ -111,6 +111,7 @@ type AILocal struct {
 	Endpoint  string `toml:"endpoint"`   // Ollama, e.g. http://localhost:11434
 	Model     string `toml:"model"`      // e.g. qwen3-coder:30b
 	KeepAlive string `toml:"keep_alive"` // how long Ollama keeps the model loaded
+	NumCtx    int    `toml:"num_ctx"`    // context window in tokens (Ollama's default cuts long schemas)
 }
 
 // AIClaude is Claude through the Messages API (directly or a proxy).
@@ -164,8 +165,8 @@ func Default() *Config {
 		UI:      UI{Mouse: true, ShowConnections: true, RecordPage: 10, SaveSessionOnExit: true, SelectionColor: "24"},
 		Import:  Import{BatchSize: 1000, DateFormat: "dd.mm.yyyy", Decimal: "auto", OnError: "skip", Encoding: "auto"},
 		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
-			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
-			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m"},
+			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
+			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
 			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium"}},
 	}
 }

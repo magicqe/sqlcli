@@ -24,6 +24,7 @@ type Ollama struct {
 	endpoint  string
 	model     string
 	keepAlive string
+	numCtx    int
 	cpu       bool
 	client    *http.Client
 
@@ -36,7 +37,7 @@ func newOllama(name string, c config.AILocal, cpu bool) *Ollama {
 	if ep == "" {
 		ep = "http://localhost:11434"
 	}
-	return &Ollama{name: name, endpoint: ep, model: c.Model, keepAlive: c.KeepAlive, cpu: cpu,
+	return &Ollama{name: name, endpoint: ep, model: c.Model, keepAlive: c.KeepAlive, numCtx: c.NumCtx, cpu: cpu,
 		client: &http.Client{Timeout: 5 * time.Minute}}
 }
 
@@ -84,6 +85,10 @@ func (o *Ollama) options() map[string]any {
 	opt := map[string]any{"temperature": 0.2, "num_predict": 128, "stop": stops}
 	if o.cpu {
 		opt["num_gpu"] = 0 // all layers on the CPU
+	}
+	if o.numCtx > 0 {
+		// The same for every request: a different value reloads the model.
+		opt["num_ctx"] = o.numCtx
 	}
 	return opt
 }

@@ -665,3 +665,67 @@ func (c *Conn) ParseCheck(ctx context.Context, stmt string) (bool, error) {
 	end;`, Normalize(stmt))
 	return true, err
 }
+
+// SchemaColumn is a column of the current schema with its table, type and comment.
+type SchemaColumn struct {
+	Table, Name, Type, Comment string
+	NotNull                    bool
+}
+
+// SchemaColumns returns every column of the current schema's tables and
+// views (one query), in table and column order.
+func (c *Conn) SchemaColumns(ctx context.Context) ([]SchemaColumn, error) {
+	rows, err := c.metaQuery(ctx, `
+		select c.table_name, c.column_name, c.nullable, c.data_type, to_char(c.data_length), to_char(c.data_precision),
+		       to_char(c.data_scale), to_char(c.char_length), c.char_used, substr(cc.comments, 1, 120)
+		  from user_tab_columns c
+		  left join user_col_comments cc on cc.table_name = c.table_name and cc.column_name = c.column_name
+		 where c.table_name not like 'BIN$%'
+		 order by c.table_name, c.column_id`)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SchemaColumn, len(rows))
+	for i, r := range rows {
+		out[i] = SchemaColumn{Table: r[0], Name: r[1], NotNull: r[2] == "N", Type: columnType(r[3], r[4], r[5], r[6], r[7], r[8]), Comment: r[9]}
+	}
+	return out, nil
+}
+
+// SchemaComments returns the comments of the current schema's tables and views.
+func (c *Conn) SchemaComments(ctx context.Context) (map[string]string, error) {
+	rows, err := c.metaQuery(ctx, `select table_name, substr(comments, 1, 200) from user_tab_comments where comments is not null`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r[0]] = r[1]
+	}
+	return out, nil
+}
+
+// SchemaForeignKeys returns every foreign key of the current schema by
+// table, as "COL1, COL2 -> TABLE(COL1, COL2)" (one query).
+func (c *Conn) SchemaForeignKeys(ctx context.Context) (map[string][]string, error) {
+	rows, err := c.metaQuery(ctx, `
+		select c.table_name,
+		       listagg(cc.column_name, ', ') within group (order by cc.position),
+		       r.table_name,
+		       (select listagg(rc.column_name, ', ') within group (order by rc.position)
+		          from user_cons_columns rc where rc.constraint_name = c.r_constraint_name)
+		  from user_constraints c
+		  join user_cons_columns cc on cc.constraint_name = c.constraint_name
+		  join user_constraints r on r.constraint_name = c.r_constraint_name
+		 where c.constraint_type = 'R'
+		 group by c.table_name, c.constraint_name, r.table_name, c.r_constraint_name
+		 order by c.table_name, c.constraint_name`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	for _, r := range rows {
+		out[r[0]] = append(out[r[0]], fmt.Sprintf("%s -> %s(%s)", r[1], r[2], r[3]))
+	}
+	return out, nil
+}

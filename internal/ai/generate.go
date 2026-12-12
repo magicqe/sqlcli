@@ -11,6 +11,7 @@ const generateInstructions = `You write Oracle SQL and PL/SQL (Oracle 19c) from 
 Reply with only one ` + "```sql" + ` code block holding the statement(s); no explanation outside it.
 End each SQL statement with ";". For a PL/SQL block or unit, end it with "END;" and no "/" line.
 Use only the tables, columns and packages of the schema below; never invent names. Join through the foreign keys shown.
+When a query uses more than one table, give each table an alias and qualify every column with it (also in SELECT, GROUP BY and ORDER BY).
 Prefer standard Oracle syntax (FETCH FIRST n ROWS ONLY, ANSI joins). Keep it readable: one clause per line.`
 
 // Generate asks the model for SQL for a request. editorText is the SQL

@@ -242,3 +242,20 @@ func TestGenerate(t *testing.T) {
 		t.Fatalf("prompt: %q / %q", f.system, f.q)
 	}
 }
+
+func TestSchemaMatch(t *testing.T) {
+	for _, c := range []struct {
+		name, word string
+		want       bool
+	}{{"DEVICE_INT", "INTERFACE", true}, {"IN_SPEED", "SPEED", true}, {"MRTG_LOG", "SPEED", false}, {"IN_X", "INTERFACE", false}} {
+		if got := tokenMatch(c.name, c.word); got != c.want {
+			t.Errorf("tokenMatch(%s, %s) = %v", c.name, c.word, got)
+		}
+	}
+	if got := fkTarget("A_ID, B_ID -> PARENT(A_ID, B_ID)"); got != "PARENT" {
+		t.Errorf("fkTarget: %q", got)
+	}
+	if got := strings.Join(requestWords("get top 10 interfaces by speed in last 24 hours"), ","); got != "INTERFACE,SPEED" {
+		t.Errorf("words: %s", got)
+	}
+}

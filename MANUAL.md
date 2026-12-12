@@ -544,7 +544,10 @@ Local models complete *between* the text before and after the cursor
 models sqlcli writes the model's own FIM tokens, so it works even when
 Ollama's template doesn't declare it. The model is loaded when sqlcli
 starts and kept loaded (`keep_alive`), so suggestions take well under a
-second on a GPU.
+second on a GPU. `num_ctx` (default 32768 tokens) sets the model's context
+window: Ollama's own default is a few thousand tokens and silently cuts the
+start of a longer prompt, where the schema is. A larger window needs more
+memory (with qwen3-coder:30b about 3 GB for 32768).
 
 **Claude** reads `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the
 environment, or else from the `env` block of Claude Code's settings file
@@ -571,11 +574,15 @@ The key can be changed (`ai_fix` in `[keys]`).
 `-- the 5 customers with the highest total of their orders` (several `--`
 lines in a row count as one request) — and press Shift-F7 on it; elsewhere
 Shift-F7 asks for the request on the bottom line. The AI gets the request,
-the SQL panel's text for context, and the schema: all object names, plus the
-columns and foreign keys of the tables whose names match words of the
-request (`customers` finds `CUSTOMERS` and `SHOP_CUSTOMER`), of the tables
-the panel already uses, and of the tables their foreign keys point to — so
-it can write the joins. Oracle then **parses** each generated query or DML
+the SQL panel's text for context, and the schema: all object names, plus
+the columns (with their comments) and foreign keys of tables. When the
+schema has no more tables and views than `max_tables`, all of them are
+described. Otherwise sqlcli picks the tables the panel already uses, then
+the tables that match the request's words in their names, column names or
+comments — parts of names match by prefix, so "interfaces" finds
+`DEVICE_INT` and "speed" finds a table with `IN_SPEED`; the tables covering
+words not yet covered come first — then the tables joined to them by
+foreign keys, so it can write the joins. Oracle then **parses** each generated query or DML
 statement (`DBMS_SQL.PARSE`: names, types and privileges are checked,
 nothing runs). The preview shows the SQL and `✓ Oracle parsed it` or
 `✗ Oracle rejected it: ORA-…`. **Enter** inserts it below the comment (at

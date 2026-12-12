@@ -117,3 +117,37 @@ func TestUIAIGenerateWithOllama(t *testing.T) {
 		t.Fatalf("the generated SQL should run: %q", m.res.err)
 	}
 }
+
+// The schema sent with a request in words: every table when they fit
+// max_tables, otherwise the tables whose names, columns or comments match
+// the request (DEVICE_INT for "interfaces", IN_SPEED for "speed").
+func TestAISchemaForRequest(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	for _, tb := range []string{"sqlcli_test_ai_traffic", "sqlcli_test_ai_device_int"} {
+		m.conn.Execute(ctx, "drop table "+tb+" purge", 1)
+	}
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_ai_device_int purge", 1)
+	defer m.conn.Execute(ctx, "drop table sqlcli_test_ai_traffic purge", 1)
+	run(m, "create table sqlcli_test_ai_device_int (int_id number primary key, device_name varchar2(100), if_name varchar2(100))")
+	run(m, "create table sqlcli_test_ai_traffic (int_id number references sqlcli_test_ai_device_int, sampled_at date, in_speed number, out_speed number)")
+	run(m, "comment on column sqlcli_test_ai_traffic.in_speed is 'incoming bits per second'")
+	const req = "get top 10 interfaces by speed in last 24 hours"
+
+	all, err := ai.NewSchemaCache().BuildFor(ctx, m.conn, req, "", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(all, "IN_SPEED NUMBER /* incoming bits per second */") || !strings.Contains(all, "IF_NAME VARCHAR2(100)") {
+		t.Fatalf("all tables should be described:\n%s", all)
+	}
+	few, err := ai.NewSchemaCache().BuildFor(ctx, m.conn, req, "", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d bytes (all), %d bytes (4 tables):\n%s", len(all), len(few), few)
+	if !strings.Contains(few, "TABLE SQLCLI_TEST_AI_TRAFFIC (") || !strings.Contains(few, "TABLE SQLCLI_TEST_AI_DEVICE_INT (") ||
+		!strings.Contains(few, "foreign key INT_ID -> SQLCLI_TEST_AI_DEVICE_INT(INT_ID)") {
+		t.Fatalf("the matching tables should be described:\n%s", few)
+	}
+}
