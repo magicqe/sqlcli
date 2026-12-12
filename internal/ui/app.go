@@ -2747,20 +2747,22 @@ const helpText = `
  F1          this help                     ^B ^F ^P ^N / arrows   move
  F2          show / hide connections pane  ^A / ^E                line start / end
  F3 / F4     show / hide results / SQL     ^Z / ^X, Alt-←/→       word left / right
- F12         object tree                   ^U / ^V                page up / down
- Ctrl-arrows panel left/right/up/down      ^K U / ^K V            top / bottom of buffer
- Tab / S-Tab next / previous panel         ^K L                   go to line
- Esc         back to editor                ^D                     delete char
- F5          run statement at cursor       ^Y                     delete line
-             (or the marked block)         ^W / ^O                delete word right / left
- F7          run whole buffer as script    ^J                     delete to end of line
- Shift-F5    explain plan (DBMS_XPLAN)
- F6          SQL history (SQLite)          ^_ / ^^                undo / redo
- F8 / F9     rollback / commit             ^K B / ^K K            mark block begin / end
- F10, ^K E   sessions (load / save)        ^K C / ^K M / ^K Y     copy / move / delete block
+ F5          run statement at cursor       ^U / ^V                page up / down
+             (or the marked block)         ^K U / ^K V            top / bottom of buffer
+ Shift-F5    explain plan (DBMS_XPLAN)     ^K L                   go to line
+ F6          SQL history (SQLite)          ^D                     delete char
+ Shift-F6    AI: fix the failed statement  ^Y                     delete line
+ F7          run whole buffer as script    ^W / ^O                delete word right / left
+ Shift-F7    AI: SQL for a -- comment      ^J                     delete to end of line
+ F8 / F9     rollback / commit             ^_ / ^^                undo / redo
+ F10, ^K E   sessions (load / save)        ^K B / ^K K            mark block begin / end
+ F12         object tree                   ^K C / ^K M / ^K Y     copy / move / delete block
  ^S          save session                  ^K A                   clear block marks
- Ctrl-C      cancel running query / quit   ^K F / ^L              find (options r c a) / find next
- ^K X        quit                          ^R                     search and replace
+ Ctrl-arrows panel left/right/up/down      ^K F / ^L              find (options r c a) / find next
+ Tab / S-Tab next / previous panel         ^R                     search and replace
+ Esc         back to editor
+ Ctrl-C      cancel running query / quit
+ ^K X        quit
  CONNECTIONS PANE
  Enter       connect this tab              ^K D                   save buffer to file
  a / e / d   add / edit / delete           ^K R                   insert file
@@ -2805,10 +2807,10 @@ const helpText = `
 
  COMPLETION  opens while typing (2 letters, or after '.') · Ctrl-Space opens it · ↑↓ choose · Tab/Enter insert · Esc close
  AI          grey suggestion after a pause at the end of a line · Tab accepts · Esc drops · AI gpu|cpu|claude|off switches
-             Shift-F6 after an error: the AI fixes the statement (preview: Enter replace, r replace and run)
-             Shift-F7 on a -- comment: the AI writes the SQL, Oracle parses it (Enter insert, r insert and run)
+             Shift-F6 preview: Enter replaces the statement, r replaces and runs it, c copies, Esc drops
+             Shift-F7 preview (Oracle has parsed it): Enter inserts, r inserts and runs, f fixes, Esc drops
 
- F5 runs the one statement the cursor is in. Statements end with ';', a blank line, or a '/' line.
+ A statement ends with ';', a blank line, or a '/' line; only the one the cursor is in runs.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.
  The F-keys, Ctrl-S and the panel keys above are the defaults: [keys] in the config file moves them.
 `
