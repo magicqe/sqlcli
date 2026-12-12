@@ -600,10 +600,15 @@ Local models have no effort setting.
 address, context window or efforts, one per line), whether the AI answers,
 the inline settings, whether the schema is sent (and which setting decides
 it), `max_tables`, the schema read for the current connection, the last
-request that sent a schema, and the log file. Below are the requests
+request that sent a schema, the **tokens** used since sqlcli started (per
+profile: input, output, number of requests; for Claude also how much input
+was read from or written to the prompt cache), and the log file. Below are the requests
 **waiting for an answer**, with their kind (`inline`, `fix`, `generate`,
 `warm` = loading the model), time running and what they are about, and the
-**recent** ones with their time and result. **↑↓** choose a request,
+**recent** ones with their time, tokens (input → output) and result.
+Token counts are what the provider reports: Ollama's prompt and answer
+tokens, or Claude's `usage`, where the output includes Claude's thinking.
+**↑↓** choose a request,
 **Enter** shows exactly what was sent — the instructions, the schema, the
 text before and after the cursor or the question — and the answer (Esc goes
 back), **s** stops waiting for a running one (a slow fix or SQL request, or
@@ -618,7 +623,8 @@ everything sent to the AI is appended to that file (created with mode 600):
 for each request its number, time, profile and kind, the schema
 description (written once while it doesn't change: `schema: the same as
 #12`), the text before and after the cursor or the instructions and the
-question, then the answer with the time it took, the error, or `stopped`.
+question, then the answer with the time it took and its tokens, the error,
+or `stopped`.
 The log can grow quickly with inline suggestions on; empty (the default)
 writes nothing.
 

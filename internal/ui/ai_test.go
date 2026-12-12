@@ -3,6 +3,9 @@ package ui
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -413,5 +416,42 @@ func TestAIStatusPage(t *testing.T) {
 	press(m, key(tea.KeyF5))
 	if m.mode != modeAIStatus {
 		t.Fatalf("AI status command: mode %v, status %q", m.mode, m.status)
+	}
+}
+
+// Tokens on the AI status page: per request, in the detail and in total.
+func TestAIStatusTokens(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/show":
+			_, _ = io.WriteString(w, `{"capabilities":["completion"]}`)
+		case "/api/chat":
+			_, _ = io.WriteString(w, `{"message":{"content":"select 1 from dual;"},"done":true,"prompt_eval_count":12345,"eval_count":67}`)
+		}
+	}))
+	defer srv.Close()
+	m, _ := aiModel("")
+	p, _ := ai.New(config.AI{GPU: config.AILocal{Endpoint: srv.URL, Model: "qwen3-coder:30b"}}, "gpu")
+	m.aiProv = m.aiMon.Wrap(p)
+	press(m, key(tea.KeyF8, tea.ModShift))
+	if s := screen(m); !strings.Contains(s, "Tokens        none yet") {
+		t.Fatalf("no tokens yet:\n%s", s)
+	}
+	for range 2 {
+		if _, err := ai.Generate(context.Background(), m.aiProv, "one row", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Update(aiStatusTickMsg{})
+	s := screen(m)
+	if !strings.Contains(s, "Tokens        gpu: 24,690 in, 134 out in 2 request(s)") || !strings.Contains(s, "12k → 67    tok") {
+		t.Fatalf("tokens:\n%s", s)
+	}
+	press(m, key(tea.KeyEnter))
+	if s := screen(m); !strings.Contains(s, "Tokens: 12345 in, 67 out") {
+		t.Fatalf("detail:\n%s", s)
+	}
+	if groupDigits(1234567) != "1,234,567" || groupDigits(999) != "999" || shortCount(7210) != "7.2k" || shortCount(1500000) != "1.5M" {
+		t.Fatal("number formats")
 	}
 }

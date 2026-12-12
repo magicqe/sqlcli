@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +21,9 @@ type Monitor struct {
 	running    []*Call
 	recent     []Call // newest first
 	logPath    string
-	lastSchema string // the schema last written to the log
-	lastSchID  int    // the request it was written with
+	totals     map[string]*Total // per profile, since sqlcli started
+	lastSchema string            // the schema last written to the log
+	lastSchID  int               // the request it was written with
 }
 
 // Call is one request to the AI.
@@ -38,7 +40,45 @@ type Call struct {
 	Stopped  bool          // stopped from the status page
 	Request  []Detail      // what was sent: schema, text before / after the cursor, or instructions and question
 	Answer   string        // the answer (when finished)
+	Tokens   Usage         // as the provider reported them (when finished)
+	usage    *Usage        // filled by the provider
 	cancel   context.CancelFunc
+}
+
+// Usage is the tokens of a request as the provider reported them. In
+// is the input not read from or written to the cache (Claude); a local
+// model reports all its input as In.
+type Usage struct{ In, Out, CacheRead, CacheWrite int }
+
+// Input is all the input tokens.
+func (u Usage) Input() int { return u.In + u.CacheRead + u.CacheWrite }
+
+// Total is the requests and tokens of a profile.
+type Total struct {
+	Profile  string
+	Requests int
+	Usage
+}
+
+type usageKey struct{}
+
+// reportUsage hands a request's tokens to the monitor (if it watches).
+func reportUsage(ctx context.Context, u Usage) {
+	if p, ok := ctx.Value(usageKey{}).(*Usage); ok {
+		*p = u
+	}
+}
+
+// Totals are the tokens per profile since sqlcli started, by profile name.
+func (mon *Monitor) Totals() []Total {
+	mon.mu.Lock()
+	defer mon.mu.Unlock()
+	var out []Total
+	for _, t := range mon.totals {
+		out = append(out, *t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Profile < out[j].Profile })
+	return out
 }
 
 // maxRecent is how many finished requests are kept.
@@ -133,10 +173,11 @@ func (mon *Monitor) begin(ctx context.Context, profile, kind, summary string, pa
 			summary = l[1]
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	usage := &Usage{}
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, usageKey{}, usage))
 	mon.mu.Lock()
 	mon.next++
-	c := &Call{ID: mon.next, Profile: profile, Kind: kind, Summary: oneLineCut(summary, 200), Start: time.Now(), Sent: sent, Request: req, cancel: cancel}
+	c := &Call{ID: mon.next, Profile: profile, Kind: kind, Summary: oneLineCut(summary, 200), Start: time.Now(), Sent: sent, Request: req, usage: usage, cancel: cancel}
 	mon.running = append(mon.running, c)
 	mon.mu.Unlock()
 	return ctx, c
@@ -148,7 +189,17 @@ func (mon *Monitor) end(c *Call, answer string, err error) error {
 	c.cancel()
 	mon.mu.Lock()
 	defer mon.mu.Unlock()
-	c.Dur, c.Received, c.Answer = time.Since(c.Start), len([]rune(answer)), answer
+	c.Dur, c.Received, c.Answer, c.Tokens = time.Since(c.Start), len([]rune(answer)), answer, *c.usage
+	if mon.totals == nil {
+		mon.totals = map[string]*Total{}
+	}
+	t := mon.totals[c.Profile]
+	if t == nil {
+		t = &Total{Profile: c.Profile}
+		mon.totals[c.Profile] = t
+	}
+	t.Requests++
+	t.In, t.Out, t.CacheRead, t.CacheWrite = t.In+c.Tokens.In, t.Out+c.Tokens.Out, t.CacheRead+c.Tokens.CacheRead, t.CacheWrite+c.Tokens.CacheWrite
 	if c.Stopped {
 		err = context.Canceled
 	}
@@ -224,6 +275,9 @@ func (mon *Monitor) logRequest(c *Call) {
 
 func (mon *Monitor) logAnswer(c *Call, answer string, err error) {
 	head := fmt.Sprintf("----- #%d answer after %.2f s", c.ID, time.Since(c.Start).Seconds())
+	if u := *c.usage; u != (Usage{}) {
+		head += ", tokens " + u.String()
+	}
 	switch {
 	case c.Stopped:
 		mon.log(head + ": stopped from the status page -----")
@@ -298,4 +352,18 @@ func oneLineCut(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
+}
+
+// String is "7210 in (6900 cached), 312 out".
+func (u Usage) String() string {
+	s := fmt.Sprintf("%d in", u.Input())
+	switch {
+	case u.CacheRead > 0 && u.CacheWrite > 0:
+		s += fmt.Sprintf(" (%d read from the cache, %d written to it)", u.CacheRead, u.CacheWrite)
+	case u.CacheRead > 0:
+		s += fmt.Sprintf(" (%d read from the cache)", u.CacheRead)
+	case u.CacheWrite > 0:
+		s += fmt.Sprintf(" (%d written to the cache)", u.CacheWrite)
+	}
+	return s + fmt.Sprintf(", %d out", u.Out)
 }

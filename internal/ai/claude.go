@@ -161,6 +161,8 @@ func (c *Claude) send(ctx context.Context, params anthropic.BetaMessageNewParams
 	if err != nil {
 		return "", err
 	}
+	reportUsage(ctx, Usage{In: int(resp.Usage.InputTokens), Out: int(resp.Usage.OutputTokens),
+		CacheRead: int(resp.Usage.CacheReadInputTokens), CacheWrite: int(resp.Usage.CacheCreationInputTokens)})
 	if resp.StopReason == anthropic.BetaStopReasonRefusal {
 		return "", nil
 	}

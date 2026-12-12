@@ -121,10 +121,12 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 	}
 	var res struct {
 		Response string `json:"response"`
+		ollamaUsage
 	}
 	if err := json.Unmarshal(b, &res); err != nil {
 		return "", err
 	}
+	res.report(ctx)
 	return res.Response, nil
 }
 
@@ -146,10 +148,12 @@ func (o *Ollama) Ask(ctx context.Context, system, question string) (string, erro
 		Message struct {
 			Content string `json:"content"`
 		} `json:"message"`
+		ollamaUsage
 	}
 	if err := json.Unmarshal(b, &res); err != nil {
 		return "", err
 	}
+	res.report(ctx)
 	return stripThink(res.Message.Content), nil
 }
 
@@ -226,4 +230,14 @@ func (o *Ollama) Details() []Detail {
 		d = append(d, Detail{"Keep loaded", o.keepAlive})
 	}
 	return d
+}
+
+// ollamaUsage is the token counts in an Ollama answer.
+type ollamaUsage struct {
+	PromptEvalCount int `json:"prompt_eval_count"` // tokens of the prompt
+	EvalCount       int `json:"eval_count"`        // tokens of the answer
+}
+
+func (u ollamaUsage) report(ctx context.Context) {
+	reportUsage(ctx, Usage{In: u.PromptEvalCount, Out: u.EvalCount})
 }

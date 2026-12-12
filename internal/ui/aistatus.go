@@ -169,6 +169,9 @@ func (m *Model) aiDetailView() string {
 		head(fmt.Sprintf("Answer after %.1f s (%d chars)", c.Dur.Seconds(), c.Received))
 		body(c.Answer)
 	}
+	if c.Tokens != (ai.Usage{}) {
+		head("Tokens: " + c.Tokens.String())
+	}
 	vis := max(m.h-3, 1)
 	st.dtop = min(max(st.dtop, 0), max(len(lines)-vis, 0))
 	shown := lines[st.dtop:]
@@ -242,6 +245,18 @@ func (m *Model) aiStatusView() string {
 		}
 	}
 	field("Last schema", last)
+	totals := m.aiMon.Totals()
+	if len(totals) == 0 {
+		field("Tokens", treeDimStyle.Render("none yet"))
+	}
+	for i, t := range totals {
+		name := ""
+		if i == 0 {
+			name = "Tokens"
+		}
+		field(name, fmt.Sprintf("%s: %s in, %s out in %d request(s)", t.Profile, groupDigits(t.Input()), groupDigits(t.Out), t.Requests)+
+			cacheNote(t.Usage))
+	}
 	if p := m.aiMon.LogPath(); p != "" {
 		field("Log file", p)
 	} else {
@@ -332,8 +347,41 @@ func schemaPart(c ai.Call) string {
 // callLine is one request: number, start, kind, profile, time, result, what.
 func callLine(c ai.Call, d time.Duration, result string) string {
 	s := fmt.Sprintf("#%-4d %s  %-8s %-6s %6.1f s  ", c.ID, c.Start.Format("15:04:05"), c.Kind, c.Profile, d.Seconds())
+	if c.Tokens != (ai.Usage{}) {
+		s += fmt.Sprintf("%7s → %-5s tok  ", shortCount(c.Tokens.Input()), shortCount(c.Tokens.Out))
+	}
 	if result != "" {
 		s += result + "  "
 	}
 	return s + treeDimStyle.Render(c.Summary)
+}
+
+// groupDigits writes 1234567 as 1,234,567.
+func groupDigits(n int) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// shortCount writes 7210 as 7.2k.
+func shortCount(n int) string {
+	switch {
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 10_000:
+		return fmt.Sprintf("%dk", n/1000)
+	case n >= 1000:
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	}
+	return fmt.Sprint(n)
+}
+
+// cacheNote is the cached part of Claude's input.
+func cacheNote(u ai.Usage) string {
+	if u.CacheRead == 0 && u.CacheWrite == 0 {
+		return ""
+	}
+	return treeDimStyle.Render(fmt.Sprintf("   (of the input %s read from the cache, %s written to it)", groupDigits(u.CacheRead), groupDigits(u.CacheWrite)))
 }
