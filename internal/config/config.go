@@ -122,7 +122,8 @@ type AIClaude struct {
 	BaseURL   string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
 	Settings  string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
 	Effort    string `toml:"effort"`             // inline completion: low (fast) ... high
-	FixEffort string `toml:"fix_effort"`         // fixing errors and generating SQL
+	FixEffort string `toml:"fix_effort"`         // fixing errors (Shift-F6)
+	GenEffort string `toml:"generate_effort"`    // writing SQL for a request (Shift-F7)
 	Auth      string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
 }
 
@@ -169,7 +170,7 @@ func Default() *Config {
 		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
 			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
 			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
-			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium"}},
+			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium", GenEffort: "medium"}},
 	}
 }
 
@@ -342,6 +343,13 @@ func (a *AI) check() error {
 	case "low", "medium", "high", "xhigh", "max":
 	default:
 		return fmt.Errorf("claude.fix_effort %q: use low, medium, high, xhigh or max", a.Claude.FixEffort)
+	}
+	switch a.Claude.GenEffort {
+	case "":
+		a.Claude.GenEffort = "medium"
+	case "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("claude.generate_effort %q: use low, medium, high, xhigh or max", a.Claude.GenEffort)
 	}
 	switch a.Claude.Effort {
 	case "":

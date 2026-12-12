@@ -17,6 +17,7 @@ Prefer standard Oracle syntax (FETCH FIRST n ROWS ONLY, ANSI joins). Keep it rea
 // Generate asks the model for SQL for a request. editorText is the SQL
 // panel's text around the cursor, for context ("" = none).
 func Generate(ctx context.Context, p Provider, request, editorText, schema string) (string, error) {
+	ctx = context.WithValue(ctx, generateKey{}, true) // Claude answers at generate_effort
 	system := generateInstructions
 	if schema != "" {
 		system += "\n\nSchema:\n" + schema
@@ -32,3 +33,8 @@ func Generate(ctx context.Context, p Provider, request, editorText, schema strin
 	code, _ := ParseFix(answer)
 	return code, nil
 }
+
+type generateKey struct{}
+
+// isGenerate reports a request made by Generate.
+func isGenerate(ctx context.Context) bool { v, _ := ctx.Value(generateKey{}).(bool); return v }

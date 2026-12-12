@@ -59,7 +59,8 @@
   # base_url = "https://keystone.example/v1"   # else ANTHROPIC_BASE_URL
   settings = "~/.claude/settings.json"         # its "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
   effort = "low"            # inline completion: low = fastest
-  fix_effort = "medium"     # fixing errors: more thought
+  fix_effort = "medium"     # fixing errors (Shift-F6): more thought
+  generate_effort = "medium"  # writing SQL for a request (Shift-F7); "high" for harder queries (slower)
   auth_header = "bearer"    # or "x-api-key" for proxies that want it
 
 [import]

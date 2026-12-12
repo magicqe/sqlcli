@@ -591,7 +591,10 @@ nothing runs). The preview shows the SQL and `✓ Oracle parsed it` or
 the cursor for a typed request; one ^_ undoes it), **r** inserts and runs
 it, **c** copies it, **f** (after a rejection) inserts it and asks the AI
 to fix it with Oracle's error (the Shift-F6 preview), **Esc** drops it. The
-key can be changed (`ai_generate` in `[keys]`).
+key can be changed (`ai_generate` in `[keys]`). Claude writes the SQL at
+`generate_effort` (default `medium`; `high`, `xhigh` or `max` think longer
+over harder queries, which takes longer and costs more; `low` is quickest).
+Local models have no effort setting.
 
 **AI status (Shift-F8).** The page shows the profile in use (model,
 address, context window), whether the AI answers, the inline settings, the

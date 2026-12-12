@@ -26,7 +26,8 @@ type Claude struct {
 	model     string
 	base      string                           // the proxy or API address ("" = Anthropic's)
 	effort    anthropic.BetaOutputConfigEffort // inline completion
-	fixEffort anthropic.BetaOutputConfigEffort // questions (fixing errors, generating SQL)
+	fixEffort anthropic.BetaOutputConfigEffort // fixing errors
+	genEffort anthropic.BetaOutputConfigEffort // generating SQL
 	fallbacks atomic.Bool                      // server-side refusal fallbacks (off once the proxy rejects them)
 }
 
@@ -93,7 +94,11 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if fixEffort == "" {
 		fixEffort = anthropic.BetaOutputConfigEffortMedium
 	}
-	cl := &Claude{client: anthropic.NewClient(opts...), model: model, base: base, effort: effort, fixEffort: fixEffort}
+	genEffort := anthropic.BetaOutputConfigEffort(c.GenEffort)
+	if genEffort == "" {
+		genEffort = anthropic.BetaOutputConfigEffortMedium
+	}
+	cl := &Claude{client: anthropic.NewClient(opts...), model: model, base: base, effort: effort, fixEffort: fixEffort, genEffort: genEffort}
 	cl.fallbacks.Store(true)
 	return cl, nil
 }
@@ -124,13 +129,18 @@ func (c *Claude) Complete(ctx context.Context, r Request) (string, error) {
 	})
 }
 
-// Ask sends a question (fixing an error, generating SQL) at fix_effort.
+// Ask sends a question: fixing an error at fix_effort, generating SQL
+// (Generate marks its context) at generate_effort.
 func (c *Claude) Ask(ctx context.Context, system, question string) (string, error) {
+	effort := c.fixEffort
+	if isGenerate(ctx) {
+		effort = c.genEffort
+	}
 	return c.send(ctx, anthropic.BetaMessageNewParams{
 		Model:        c.model,
 		MaxTokens:    16000,
 		System:       []anthropic.BetaTextBlockParam{{Text: system, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()}},
-		OutputConfig: anthropic.BetaOutputConfigParam{Effort: c.fixEffort},
+		OutputConfig: anthropic.BetaOutputConfigParam{Effort: effort},
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(question))},
 	})
 }
@@ -180,5 +190,5 @@ func (c *Claude) Describe() string {
 	if base == "" {
 		base = "api.anthropic.com"
 	}
-	return fmt.Sprintf("%s via %s, effort %s (fixes and SQL: %s)", c.model, base, c.effort, c.fixEffort)
+	return fmt.Sprintf("%s via %s, effort: inline %s, fixes %s, SQL %s", c.model, base, c.effort, c.fixEffort, c.genEffort)
 }
