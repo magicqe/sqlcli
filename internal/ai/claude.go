@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
@@ -73,7 +72,9 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if key == "" {
 		return nil, fmt.Errorf("no ANTHROPIC_API_KEY in the environment or in %s", c.Settings)
 	}
-	opts := []option.RequestOption{option.WithMaxRetries(1), option.WithRequestTimeout(60 * time.Second)}
+	// no request timeout of its own: each request's context has its deadline
+	// (inline 90 s, fixes 5 min, SQL generate_timeout_seconds)
+	opts := []option.RequestOption{option.WithMaxRetries(1)}
 	if c.Auth == "x-api-key" { // some proxies want the key in x-api-key
 		opts = append(opts, option.WithHeader("x-api-key", key), option.WithHeaderDel("authorization"))
 	} else {

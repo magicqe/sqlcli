@@ -95,14 +95,15 @@ type UI struct {
 // AI configures AI completion: a local model through Ollama (on the GPU
 // or the CPU) or Claude, chosen with Use.
 type AI struct {
-	Use          string   `toml:"use"`              // "gpu", "cpu", "claude" or "off"
-	Inline       bool     `toml:"inline"`           // ghost-text suggestions while typing
-	DelayMS      int      `toml:"delay_ms"`         // pause in typing before a suggestion is asked for
-	InComments   bool     `toml:"in_comments"`      // suggestions also while writing a -- or /* */ comment
-	LogFile      string   `toml:"log_file"`         // everything sent to the AI and its answers ("" = no log)
-	SendMetadata bool     `toml:"send_metadata"`    // send schema metadata to an external provider (Claude)
-	SendRows     bool     `toml:"send_sample_rows"` // send table data (not used yet; never by default)
-	MaxTables    int      `toml:"max_tables"`       // tables described in a request
+	Use          string   `toml:"use"`                      // "gpu", "cpu", "claude" or "off"
+	Inline       bool     `toml:"inline"`                   // ghost-text suggestions while typing
+	DelayMS      int      `toml:"delay_ms"`                 // pause in typing before a suggestion is asked for
+	InComments   bool     `toml:"in_comments"`              // suggestions also while writing a -- or /* */ comment
+	LogFile      string   `toml:"log_file"`                 // everything sent to the AI and its answers ("" = no log)
+	GenTimeout   int      `toml:"generate_timeout_seconds"` // how long Shift-F7 waits for the SQL (0 = no limit)
+	SendMetadata bool     `toml:"send_metadata"`            // send schema metadata to an external provider (Claude)
+	SendRows     bool     `toml:"send_sample_rows"`         // send table data (not used yet; never by default)
+	MaxTables    int      `toml:"max_tables"`               // tables described in a request
 	GPU          AILocal  `toml:"gpu"`
 	CPU          AILocal  `toml:"cpu"`
 	Claude       AIClaude `toml:"claude"`
@@ -395,6 +396,9 @@ func (a *AI) check() error {
 	}
 	if a.DelayMS <= 0 {
 		a.DelayMS = 500
+	}
+	if a.GenTimeout < 0 {
+		return fmt.Errorf("generate_timeout_seconds %d: use 0 (no limit) or more", a.GenTimeout)
 	}
 	if a.MaxTables <= 0 {
 		a.MaxTables = 30

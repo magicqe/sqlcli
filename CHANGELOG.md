@@ -12,6 +12,7 @@ All notable changes to sqlcli. The format follows
 - **AI tokens** on the status page: per request (input → output, in the detail with Claude's cache reads and writes) and in total per profile since start; also in the log.
 - **AI log**: `log_file` in `[ai]` records everything sent to the AI and its answers.
 - **Thinking for local models**: `inline_effort`, `fix_effort`, `generate_effort` in `[ai.gpu]` / `[ai.cpu]` set the thinking level of models that think (qwen4, gpt-oss, qwen3.6 …): the model's highest level not above the setting is sent; models that don't think get nothing.
+- `generate_timeout_seconds` in `[ai]` (default 300, 0 = no limit): how long Shift-F7 waits for the SQL. The Ollama client's own 5-minute limit and Claude's 60-second request limit are gone; each request has its own deadline.
 - `effort` (inline completion) in `[ai.claude]` is now `inline_effort`; the old name is still read.
 - `generate_effort` in `[ai.claude]` (default medium): Claude's effort for writing SQL (Shift-F7), apart from `fix_effort`.
 - `in_comments` in `[ai]` (default false): no inline suggestions while writing a `--` or `/* */` comment (a stray quote earlier in the panel doesn't hide a `--` on the current line), and suggestions the model writes as comments are cut off.

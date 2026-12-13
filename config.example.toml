@@ -37,6 +37,7 @@
   delay_ms = 500            # pause in typing before a suggestion is asked for
   in_comments = false       # suggestions also while writing a -- or /* */ comment
   log_file = ""             # log everything sent to the AI and its answers, e.g. "~/.local/state/sqlcli/ai.log"
+  generate_timeout_seconds = 300  # how long Shift-F7 waits for the SQL; 0 = no limit (Shift-F8 stops it)
   send_metadata = true      # schema description to an external provider (Claude); local models always get it
   send_sample_rows = false  # table data: never sent
   max_tables = 30           # tables described in full (columns, comments, foreign keys); a schema

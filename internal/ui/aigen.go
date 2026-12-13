@@ -110,7 +110,10 @@ func (m *Model) startGenerate(request string, after int) tea.Cmd {
 			sendMeta = m.cfg.AI.SendMetadata
 		}
 	}
-	ctx, cancel := context.WithTimeout(ai.WithLabel(context.Background(), "generate", request), 5*time.Minute)
+	ctx, cancel := context.WithCancel(ai.WithLabel(context.Background(), "generate", request))
+	if t := m.cfg.AI.GenTimeout; t > 0 { // generate_timeout_seconds; 0 = no limit (s on the status page stops it)
+		ctx, cancel = context.WithTimeout(ai.WithLabel(context.Background(), "generate", request), time.Duration(t)*time.Second)
+	}
 	m.aiCancel, m.aiPending = cancel, true
 	m.aiSeq++
 	m.setStatus(fmt.Sprintf("Asking AI %s to write the SQL... (%s: AI status, stop)", m.aiUse, m.keyLabel("ai_status")), false)
@@ -121,6 +124,9 @@ func (m *Model) startGenerate(request string, after int) tea.Cmd {
 			schema, _ = cache.BuildFor(ctx, conn, request, text, maxTables)
 		}
 		code, err := ai.Generate(ctx, prov, request, text, schema)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = context.DeadlineExceeded // whatever the provider wrapped it in
+		}
 		msg := aiGenMsg{tab: id, request: request, code: code, after: after, profile: prov.Name(), err: err}
 		if err == nil && usable { // let Oracle parse it (nothing runs)
 			for _, st := range db.SplitStatements(code) {
@@ -141,6 +147,10 @@ func (m *Model) aiGenerated(msg aiGenMsg) {
 	switch {
 	case errors.Is(msg.err, context.Canceled):
 		m.setStatus("AI SQL stopped", false)
+		return
+	case errors.Is(msg.err, context.DeadlineExceeded):
+		m.aiState = -1
+		m.setStatus(fmt.Sprintf("AI %s: no SQL within %d s (generate_timeout_seconds in [ai])", msg.profile, m.cfg.AI.GenTimeout), true)
 		return
 	case msg.err != nil:
 		m.aiState = -1

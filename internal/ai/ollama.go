@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"time"
 
 	"sqlcli/internal/config"
 )
@@ -46,7 +45,7 @@ func newOllama(name string, c config.AILocal, cpu bool) *Ollama {
 	}
 	return &Ollama{name: name, endpoint: ep, model: c.Model, keepAlive: c.KeepAlive, numCtx: c.NumCtx, cpu: cpu,
 		efforts: [3]string{c.InlineEffort, c.FixEffort, c.GenEffort},
-		client:  &http.Client{Timeout: 5 * time.Minute}}
+		client:  &http.Client{}} // no limit of its own: each request's context has its deadline
 }
 
 func (o *Ollama) Name() string   { return o.name }

@@ -610,7 +610,10 @@ key can be changed (`ai_generate` in `[keys]`). Claude writes the SQL at
 `generate_effort` (default `medium`; `high`, `xhigh` or `max` think longer
 over harder queries, which takes longer and costs more; `low` is quickest).
 A local model that thinks gets its own `generate_effort` from `[ai.gpu]` /
-`[ai.cpu]` (see Thinking above).
+`[ai.cpu]` (see Thinking above). sqlcli waits for the SQL at most
+`generate_timeout_seconds` (in `[ai]`, default 300; 0 = no limit), then
+says so in the status line; a slow model with much thinking may need more.
+The AI status page (Shift-F8) stops a request sooner.
 
 **AI status (Shift-F8).** The page shows the profile in use (model,
 address, context window or efforts, one per line), whether the AI answers,

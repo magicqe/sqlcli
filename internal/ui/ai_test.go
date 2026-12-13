@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -483,5 +484,27 @@ func TestAIStatusTokens(t *testing.T) {
 	}
 	if groupDigits(1234567) != "1,234,567" || groupDigits(999) != "999" || shortCount(7210) != "7.2k" || shortCount(1500000) != "1.5M" {
 		t.Fatal("number formats")
+	}
+}
+
+// generate_timeout_seconds: Shift-F7 gives up after it, with a clear message.
+func TestAIGenerateTimeout(t *testing.T) {
+	m, _ := aiModel("")
+	b := &blockingAI{started: make(chan struct{})}
+	m.aiProv = m.aiMon.Wrap(b)
+	m.cfg.AI.GenTimeout = 1
+	m.ed.SetText("-- top 10 interfaces")
+	m.ed.SetCursor(0, 5)
+	start := time.Now()
+	press(m, key(tea.KeyF7, tea.ModShift))
+	if d := time.Since(start); d < time.Second || d > 10*time.Second {
+		t.Fatalf("waited %v", d)
+	}
+	if m.mode != modeNormal || !strings.Contains(m.status, "no SQL within 1 s (generate_timeout_seconds in [ai])") || m.aiPending {
+		t.Fatalf("mode %v, status %q", m.mode, m.status)
+	}
+	press(m, key(tea.KeyF8, tea.ModShift))
+	if s := screen(m); !strings.Contains(s, "SQL timeout   1 s (generate_timeout_seconds)") {
+		t.Fatalf("status page:\n%s", s)
 	}
 }

@@ -225,6 +225,11 @@ func (m *Model) aiStatusView() string {
 		}
 	}
 	field("Inline", inline)
+	if t := m.cfg.AI.GenTimeout; t > 0 {
+		field("SQL timeout", fmt.Sprintf("%d s (generate_timeout_seconds)", t))
+	} else {
+		field("SQL timeout", "no limit (generate_timeout_seconds = 0)")
+	}
 	field("Send schema", m.aiSendSchema())
 	field("Max tables", fmt.Sprintf("%d (a schema with no more tables is described whole for SQL)", m.cfg.AI.MaxTables))
 	switch {
