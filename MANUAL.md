@@ -554,7 +554,7 @@ start of a longer prompt, where the schema is. A larger window needs more
 memory (with qwen3-coder:30b about 3 GB for 32768).
 
 **Thinking (local models).** Models that think before answering (qwen4,
-gpt-oss, qwen3.6, deepseek-r1 …) get a thinking level from `effort`
+gpt-oss, qwen3.6, deepseek-r1 …) get a thinking level from `inline_effort`
 (inline completion, default `off`), `fix_effort` and `generate_effort`
 (default `medium`) in `[ai.gpu]` / `[ai.cpu]`: `off`, `low`, `medium`,
 `high`, `xhigh` or `max`. sqlcli asks Ollama which levels the model has and

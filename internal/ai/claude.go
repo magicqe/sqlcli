@@ -86,7 +86,7 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if model == "" {
 		model = "claude-opus-5-5"
 	}
-	effort := anthropic.BetaOutputConfigEffort(c.Effort)
+	effort := anthropic.BetaOutputConfigEffort(c.InlineEffort)
 	if effort == "" {
 		effort = anthropic.BetaOutputConfigEffortLow
 	}

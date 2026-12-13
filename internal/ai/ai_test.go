@@ -105,7 +105,7 @@ func TestClaude(t *testing.T) {
 	os.Unsetenv("ANTHROPIC_BASE_URL")
 	settings := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(settings, []byte(`{"env": {"ANTHROPIC_API_KEY": "sk-from-settings", "ANTHROPIC_BASE_URL": "`+srv.URL+`/v1"}}`), 0o600)
-	cfg := config.AI{Claude: config.AIClaude{Model: "claude-opus-5-5", Settings: settings, Effort: "low"}}
+	cfg := config.AI{Claude: config.AIClaude{Model: "claude-opus-5-5", Settings: settings, InlineEffort: "low"}}
 	p, err := New(cfg, "claude")
 	if err != nil || !p.External() {
 		t.Fatal(err)
@@ -323,7 +323,7 @@ func TestOllamaThink(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	cfg := config.AILocal{Endpoint: srv.URL, Model: "qwen4:latest", Effort: "off", FixEffort: "high", GenEffort: "medium"}
+	cfg := config.AILocal{Endpoint: srv.URL, Model: "qwen4:latest", InlineEffort: "off", FixEffort: "high", GenEffort: "medium"}
 	p, _ := New(config.AI{GPU: cfg}, "gpu")
 	ctx := context.Background()
 	if _, _, err := Fix(ctx, p, "select 1 from dua", "ORA-00942", ""); err != nil {

@@ -143,3 +143,32 @@ func TestSelectionColor(t *testing.T) {
 		}
 	}
 }
+
+// effort was renamed inline_effort: the old key counts unless the new one
+// is there too, and saving writes only the new name.
+func TestInlineEffortRename(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("[ai.gpu]\neffort = \"low\"\n[ai.cpu]\neffort = \"high\"\ninline_effort = \"medium\"\n[ai.claude]\neffort = \"medium\"\n"), 0o600)
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AI.GPU.InlineEffort != "low" || cfg.AI.CPU.InlineEffort != "medium" || cfg.AI.Claude.InlineEffort != "medium" {
+		t.Fatalf("inline efforts: gpu %q cpu %q claude %q", cfg.AI.GPU.InlineEffort, cfg.AI.CPU.InlineEffort, cfg.AI.Claude.InlineEffort)
+	}
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if s := string(b); strings.Contains(s, "\neffort") || strings.Contains(s, " effort =") || !strings.Contains(s, "inline_effort = \"low\"") {
+		t.Fatalf("saved:\n%s", s)
+	}
+	if cfg2, err := Load(path); err != nil || cfg2.AI.GPU.InlineEffort != "low" || cfg2.AI.Claude.InlineEffort != "medium" {
+		t.Fatalf("reload: %v", err)
+	}
+
+	os.WriteFile(path, []byte("[ai.claude]\ninline_effort = \"fast\"\n"), 0o600)
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "claude.inline_effort") {
+		t.Fatalf("bad value: %v", err)
+	}
+}

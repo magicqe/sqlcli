@@ -39,7 +39,7 @@ func TestClaudeEfforts(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	p, err := New(config.AI{Claude: config.AIClaude{Model: "claude-opus-5-5", BaseURL: srv.URL, Settings: filepath.Join(t.TempDir(), "none.json"),
-		Effort: "low", FixEffort: "medium", GenEffort: "high"}}, "claude")
+		InlineEffort: "low", FixEffort: "medium", GenEffort: "high"}}, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

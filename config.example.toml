@@ -47,7 +47,7 @@
   model = "qwen3-coder:30b"
   keep_alive = "30m"
   num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
-  effort = "off"            # thinking models (qwen4, gpt-oss ...): inline completion
+  inline_effort = "off"     # thinking models (qwen4, gpt-oss ...): inline completion
   fix_effort = "medium"     # fixing errors; the model's nearest level not above it is sent
   generate_effort = "medium"  # writing SQL; off, low, medium, high, xhigh or max
 
@@ -55,8 +55,8 @@
   endpoint = "http://localhost:11434"
   model = "qwen3-coder:30b"
   keep_alive = "30m"
-  num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
-  effort = "off"            # thinking models (qwen4, gpt-oss ...): inline completion
+  num_ctx = 65536           # context window in tokens; Ollama's default cuts long schemas
+  inline_effort = "off"     # thinking models (qwen4, gpt-oss ...): inline completion
   fix_effort = "medium"     # fixing errors; the model's nearest level not above it is sent
   generate_effort = "medium"  # writing SQL; off, low, medium, high, xhigh or max
 
@@ -64,7 +64,7 @@
   model = "claude-opus-5-5"
   # base_url = "https://keystone.example/v1"   # else ANTHROPIC_BASE_URL
   settings = "~/.claude/settings.json"         # its "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
-  effort = "low"            # inline completion: low = fastest
+  inline_effort = "low"     # inline completion: low = fastest
   fix_effort = "medium"     # fixing errors (Shift-F6): more thought
   generate_effort = "medium"  # writing SQL for a request (Shift-F7); "high" for harder queries (slower)
   auth_header = "bearer"    # or "x-api-key" for proxies that want it

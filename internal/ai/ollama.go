@@ -45,7 +45,7 @@ func newOllama(name string, c config.AILocal, cpu bool) *Ollama {
 		ep = "http://localhost:11434"
 	}
 	return &Ollama{name: name, endpoint: ep, model: c.Model, keepAlive: c.KeepAlive, numCtx: c.NumCtx, cpu: cpu,
-		efforts: [3]string{c.Effort, c.FixEffort, c.GenEffort},
+		efforts: [3]string{c.InlineEffort, c.FixEffort, c.GenEffort},
 		client:  &http.Client{Timeout: 5 * time.Minute}}
 }
 

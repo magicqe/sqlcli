@@ -110,24 +110,26 @@ type AI struct {
 
 // AILocal is a model served by Ollama.
 type AILocal struct {
-	Endpoint  string `toml:"endpoint"`        // Ollama, e.g. http://localhost:11434
-	Model     string `toml:"model"`           // e.g. qwen3-coder:30b
-	KeepAlive string `toml:"keep_alive"`      // how long Ollama keeps the model loaded
-	NumCtx    int    `toml:"num_ctx"`         // context window in tokens (Ollama's default cuts long schemas)
-	Effort    string `toml:"effort"`          // thinking for inline completion: off, low ... max
-	FixEffort string `toml:"fix_effort"`      // thinking for fixing errors (Shift-F6)
-	GenEffort string `toml:"generate_effort"` // thinking for writing SQL (Shift-F7)
+	Endpoint     string `toml:"endpoint"`         // Ollama, e.g. http://localhost:11434
+	Model        string `toml:"model"`            // e.g. qwen3-coder:30b
+	KeepAlive    string `toml:"keep_alive"`       // how long Ollama keeps the model loaded
+	NumCtx       int    `toml:"num_ctx"`          // context window in tokens (Ollama's default cuts long schemas)
+	InlineEffort string `toml:"inline_effort"`    // thinking for inline completion: off, low ... max
+	OldEffort    string `toml:"effort,omitempty"` // the old name of inline_effort (read, not written)
+	FixEffort    string `toml:"fix_effort"`       // thinking for fixing errors (Shift-F6)
+	GenEffort    string `toml:"generate_effort"`  // thinking for writing SQL (Shift-F7)
 }
 
 // AIClaude is Claude through the Messages API (directly or a proxy).
 type AIClaude struct {
-	Model     string `toml:"model"`
-	BaseURL   string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
-	Settings  string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
-	Effort    string `toml:"effort"`             // inline completion: low (fast) ... high
-	FixEffort string `toml:"fix_effort"`         // fixing errors (Shift-F6)
-	GenEffort string `toml:"generate_effort"`    // writing SQL for a request (Shift-F7)
-	Auth      string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
+	Model        string `toml:"model"`
+	BaseURL      string `toml:"base_url,omitempty"` // empty: ANTHROPIC_BASE_URL (environment or settings file)
+	Settings     string `toml:"settings"`           // Claude Code settings.json whose "env" gives ANTHROPIC_API_KEY / ANTHROPIC_BASE_URL
+	InlineEffort string `toml:"inline_effort"`      // inline completion: low (fast) ... high
+	OldEffort    string `toml:"effort,omitempty"`   // the old name of inline_effort (read, not written)
+	FixEffort    string `toml:"fix_effort"`         // fixing errors (Shift-F6)
+	GenEffort    string `toml:"generate_effort"`    // writing SQL for a request (Shift-F7)
+	Auth         string `toml:"auth_header"`        // how the key is sent: "bearer" (Authorization: Bearer) or "x-api-key"
 }
 
 // Import configures loading files into tables (tree Shift-I, IMPORT).
@@ -171,9 +173,9 @@ func Default() *Config {
 		UI:      UI{Mouse: true, ShowConnections: true, RecordPage: 10, SaveSessionOnExit: true, SelectionColor: "24"},
 		Import:  Import{BatchSize: 1000, DateFormat: "dd.mm.yyyy", Decimal: "auto", OnError: "skip", Encoding: "auto"},
 		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
-			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, Effort: "off", FixEffort: "medium", GenEffort: "medium"},
-			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, Effort: "off", FixEffort: "medium", GenEffort: "medium"},
-			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium", GenEffort: "medium"}},
+			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, InlineEffort: "off", FixEffort: "medium", GenEffort: "medium"},
+			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, InlineEffort: "off", FixEffort: "medium", GenEffort: "medium"},
+			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", InlineEffort: "low", FixEffort: "medium", GenEffort: "medium"}},
 	}
 }
 
@@ -208,7 +210,7 @@ func DefaultHistoryPath() (string, error) {
 func Load(path string) (*Config, error) {
 	cfg := Default()
 	cfg.path = path
-	_, err := toml.DecodeFile(path, cfg)
+	md, err := toml.DecodeFile(path, cfg)
 	if errors.Is(err, fs.ErrNotExist) {
 		cfg.Connections = []Connection{{
 			Name:          "example",
@@ -220,6 +222,19 @@ func Load(path string) (*Config, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	// effort was renamed inline_effort: the old key still counts when the
+	// new one isn't there; Save writes only the new name
+	for _, p := range []struct {
+		section string
+		inline  *string
+		old     *string
+	}{{"gpu", &cfg.AI.GPU.InlineEffort, &cfg.AI.GPU.OldEffort}, {"cpu", &cfg.AI.CPU.InlineEffort, &cfg.AI.CPU.OldEffort},
+		{"claude", &cfg.AI.Claude.InlineEffort, &cfg.AI.Claude.OldEffort}} {
+		if *p.old != "" && !md.IsDefined("ai", p.section, "inline_effort") {
+			*p.inline = *p.old
+		}
+		*p.old = ""
 	}
 	if cfg.Editor.TabWidth <= 0 {
 		cfg.Editor.TabWidth = 4
@@ -354,7 +369,7 @@ func (a *AI) check() error {
 		for _, e := range []struct {
 			key, def string
 			v        *string
-		}{{"effort", "off", &l.p.Effort}, {"fix_effort", "medium", &l.p.FixEffort}, {"generate_effort", "medium", &l.p.GenEffort}} {
+		}{{"inline_effort", "off", &l.p.InlineEffort}, {"fix_effort", "medium", &l.p.FixEffort}, {"generate_effort", "medium", &l.p.GenEffort}} {
 			switch *e.v {
 			case "":
 				*e.v = e.def
@@ -371,12 +386,12 @@ func (a *AI) check() error {
 	default:
 		return fmt.Errorf("claude.generate_effort %q: use low, medium, high, xhigh or max", a.Claude.GenEffort)
 	}
-	switch a.Claude.Effort {
+	switch a.Claude.InlineEffort {
 	case "":
-		a.Claude.Effort = "low"
+		a.Claude.InlineEffort = "low"
 	case "low", "medium", "high", "xhigh", "max":
 	default:
-		return fmt.Errorf("claude.effort %q: use low, medium, high, xhigh or max", a.Claude.Effort)
+		return fmt.Errorf("claude.inline_effort %q: use low, medium, high, xhigh or max", a.Claude.InlineEffort)
 	}
 	if a.DelayMS <= 0 {
 		a.DelayMS = 500
