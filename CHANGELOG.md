@@ -11,6 +11,7 @@ All notable changes to sqlcli. The format follows
 - **AI status** (Shift-F8, or `AI status`): the profile, whether the schema is sent, the requests waiting for an answer (s stops one, S all) and the recent ones with time and result; Enter shows what a request sent (instructions, schema, text or question) and the answer.
 - **AI tokens** on the status page: per request (input → output, in the detail with Claude's cache reads and writes) and in total per profile since start; also in the log.
 - **AI log**: `log_file` in `[ai]` records everything sent to the AI and its answers.
+- **Thinking for local models**: `effort`, `fix_effort`, `generate_effort` in `[ai.gpu]` / `[ai.cpu]` set the thinking level of models that think (qwen4, gpt-oss, qwen3.6 …): the model's highest level not above the setting is sent; models that don't think get nothing.
 - `generate_effort` in `[ai.claude]` (default medium): Claude's effort for writing SQL (Shift-F7), apart from `fix_effort`.
 - `in_comments` in `[ai]` (default false): no inline suggestions while writing a `--` or `/* */` comment.
 - `num_ctx` for local models (default 32768): Ollama's default context window cut the schema off long prompts.

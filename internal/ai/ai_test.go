@@ -3,12 +3,14 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"sqlcli/internal/config"
@@ -257,5 +259,95 @@ func TestSchemaMatch(t *testing.T) {
 	}
 	if got := strings.Join(requestWords("get top 10 interfaces by speed in last 24 hours"), ","); got != "INTERFACE,SPEED" {
 		t.Errorf("words: %s", got)
+	}
+}
+
+func TestThinkValue(t *testing.T) {
+	qwen4 := []any{false, "off", "low", "high", "xhigh"}
+	gptoss := []any{"low", "medium", "high"}
+	onoff := []any{false, true}
+	for _, c := range []struct {
+		thinks bool
+		values []any
+		effort string
+		want   any
+		ok     bool
+	}{
+		{true, qwen4, "off", false, true},
+		{true, qwen4, "low", "low", true},
+		{true, qwen4, "medium", "low", true}, // not above the effort asked
+		{true, qwen4, "high", "high", true},
+		{true, qwen4, "max", "xhigh", true},
+		{true, gptoss, "off", "low", true}, // it can't stop thinking
+		{true, gptoss, "medium", "medium", true},
+		{true, gptoss, "max", "high", true},
+		{true, onoff, "off", false, true},
+		{true, onoff, "high", true, true},
+		{true, nil, "low", true, true}, // thinks, no levels listed (deepseek-r1)
+		{true, nil, "off", false, true},
+		{false, []any{false}, "high", nil, false}, // qwen3-coder: nothing sent
+	} {
+		got, ok := thinkValue(c.thinks, c.values, c.effort)
+		if got != c.want || ok != c.ok {
+			t.Errorf("thinkValue(%v, %v, %s) = %v %v, want %v %v", c.thinks, c.values, c.effort, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// What Ollama gets: think per request kind, nothing for a model that doesn't think.
+func TestOllamaThink(t *testing.T) {
+	var mu sync.Mutex
+	var thinks []any
+	var predicts []any
+	thinking := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		switch r.URL.Path {
+		case "/api/show":
+			if thinking {
+				io.WriteString(w, `{"capabilities":["completion","thinking"],"thinking":{"values":[false,"off","low","high","xhigh"],"default":"high"}}`)
+			} else {
+				io.WriteString(w, `{"capabilities":["completion"],"thinking":{"values":[false],"default":false}}`)
+			}
+		case "/api/chat":
+			mu.Lock()
+			v, ok := body["think"]
+			if !ok {
+				v = "none"
+			}
+			thinks = append(thinks, v)
+			predicts = append(predicts, body["options"].(map[string]any)["num_predict"])
+			mu.Unlock()
+			io.WriteString(w, `{"message":{"content":"select 1 from dual;"},"done":true}`)
+		}
+	}))
+	defer srv.Close()
+	cfg := config.AILocal{Endpoint: srv.URL, Model: "qwen4:latest", Effort: "off", FixEffort: "high", GenEffort: "medium"}
+	p, _ := New(config.AI{GPU: cfg}, "gpu")
+	ctx := context.Background()
+	if _, _, err := Fix(ctx, p, "select 1 from dua", "ORA-00942", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Generate(ctx, p, "one row", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	d := fmt.Sprint(Details(p))
+	if !strings.Contains(d, "{Fix effort high}") || !strings.Contains(d, "{SQL effort medium (sent as low: the model's levels are [false off low high xhigh])}") ||
+		!strings.Contains(d, "{Inline effort off (completion without thinking)}") {
+		t.Fatalf("details: %s", d)
+	}
+	thinking = false
+	p2, _ := New(config.AI{GPU: cfg}, "gpu")
+	if _, err := Generate(ctx, p2, "one row", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if d := fmt.Sprint(Details(p2)); !strings.Contains(d, "{SQL effort medium (the model doesn't think)}") {
+		t.Fatalf("details: %s", d)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(thinks) != "[high low none]" || fmt.Sprint(predicts) != "[32768 32768 4096]" {
+		t.Fatalf("think sent: %v, num_predict %v", thinks, predicts)
 	}
 }

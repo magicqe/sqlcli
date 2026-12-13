@@ -47,12 +47,18 @@
   model = "qwen3-coder:30b"
   keep_alive = "30m"
   num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
+  effort = "off"            # thinking models (qwen4, gpt-oss ...): inline completion
+  fix_effort = "medium"     # fixing errors; the model's nearest level not above it is sent
+  generate_effort = "medium"  # writing SQL; off, low, medium, high, xhigh or max
 
 [ai.cpu]                    # the same, on the CPU only (num_gpu = 0)
   endpoint = "http://localhost:11434"
   model = "qwen3-coder:30b"
   keep_alive = "30m"
   num_ctx = 32768           # context window in tokens; Ollama's default cuts long schemas
+  effort = "off"            # thinking models (qwen4, gpt-oss ...): inline completion
+  fix_effort = "medium"     # fixing errors; the model's nearest level not above it is sent
+  generate_effort = "medium"  # writing SQL; off, low, medium, high, xhigh or max
 
 [ai.claude]                 # Claude, directly or through a proxy
   model = "claude-opus-5-5"

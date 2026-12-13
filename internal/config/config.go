@@ -110,10 +110,13 @@ type AI struct {
 
 // AILocal is a model served by Ollama.
 type AILocal struct {
-	Endpoint  string `toml:"endpoint"`   // Ollama, e.g. http://localhost:11434
-	Model     string `toml:"model"`      // e.g. qwen3-coder:30b
-	KeepAlive string `toml:"keep_alive"` // how long Ollama keeps the model loaded
-	NumCtx    int    `toml:"num_ctx"`    // context window in tokens (Ollama's default cuts long schemas)
+	Endpoint  string `toml:"endpoint"`        // Ollama, e.g. http://localhost:11434
+	Model     string `toml:"model"`           // e.g. qwen3-coder:30b
+	KeepAlive string `toml:"keep_alive"`      // how long Ollama keeps the model loaded
+	NumCtx    int    `toml:"num_ctx"`         // context window in tokens (Ollama's default cuts long schemas)
+	Effort    string `toml:"effort"`          // thinking for inline completion: off, low ... max
+	FixEffort string `toml:"fix_effort"`      // thinking for fixing errors (Shift-F6)
+	GenEffort string `toml:"generate_effort"` // thinking for writing SQL (Shift-F7)
 }
 
 // AIClaude is Claude through the Messages API (directly or a proxy).
@@ -168,8 +171,8 @@ func Default() *Config {
 		UI:      UI{Mouse: true, ShowConnections: true, RecordPage: 10, SaveSessionOnExit: true, SelectionColor: "24"},
 		Import:  Import{BatchSize: 1000, DateFormat: "dd.mm.yyyy", Decimal: "auto", OnError: "skip", Encoding: "auto"},
 		AI: AI{Use: "off", Inline: true, DelayMS: 500, SendMetadata: true, MaxTables: 30,
-			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
-			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768},
+			GPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, Effort: "off", FixEffort: "medium", GenEffort: "medium"},
+			CPU:    AILocal{Endpoint: "http://localhost:11434", Model: "qwen3-coder:30b", KeepAlive: "30m", NumCtx: 32768, Effort: "off", FixEffort: "medium", GenEffort: "medium"},
 			Claude: AIClaude{Model: "claude-opus-5-5", Settings: "~/.claude/settings.json", Effort: "low", FixEffort: "medium", GenEffort: "medium"}},
 	}
 }
@@ -343,6 +346,23 @@ func (a *AI) check() error {
 	case "low", "medium", "high", "xhigh", "max":
 	default:
 		return fmt.Errorf("claude.fix_effort %q: use low, medium, high, xhigh or max", a.Claude.FixEffort)
+	}
+	for _, l := range []struct {
+		name string
+		p    *AILocal
+	}{{"gpu", &a.GPU}, {"cpu", &a.CPU}} {
+		for _, e := range []struct {
+			key, def string
+			v        *string
+		}{{"effort", "off", &l.p.Effort}, {"fix_effort", "medium", &l.p.FixEffort}, {"generate_effort", "medium", &l.p.GenEffort}} {
+			switch *e.v {
+			case "":
+				*e.v = e.def
+			case "off", "low", "medium", "high", "xhigh", "max":
+			default:
+				return fmt.Errorf("%s.%s %q: use off, low, medium, high, xhigh or max", l.name, e.key, *e.v)
+			}
+		}
 	}
 	switch a.Claude.GenEffort {
 	case "":

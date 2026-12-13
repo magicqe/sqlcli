@@ -551,6 +551,19 @@ window: Ollama's own default is a few thousand tokens and silently cuts the
 start of a longer prompt, where the schema is. A larger window needs more
 memory (with qwen3-coder:30b about 3 GB for 32768).
 
+**Thinking (local models).** Models that think before answering (qwen4,
+gpt-oss, qwen3.6, deepseek-r1 …) get a thinking level from `effort`
+(inline completion, default `off`), `fix_effort` and `generate_effort`
+(default `medium`) in `[ai.gpu]` / `[ai.cpu]`: `off`, `low`, `medium`,
+`high`, `xhigh` or `max`. sqlcli asks Ollama which levels the model has and
+sends the highest one not above the setting (qwen4 has off, low, high and
+xhigh, so `medium` is sent as `low`; gpt-oss can't stop thinking, so `off`
+is sent as `low`; a model with only on/off thinks for anything but `off`).
+Models that don't think (qwen3-coder) get nothing. More thinking is slower:
+with qwen4 a query took about 2 s with thinking off, 7 s at `low` and 22 s
+at `high`. Inline completion with raw fill-in-the-middle prompts never
+thinks. The AI status page (Shift-F8) shows what each setting is sent as.
+
 **Claude** reads `ANTHROPIC_API_KEY` and `ANTHROPIC_BASE_URL` from the
 environment, or else from the `env` block of Claude Code's settings file
 (`ai.claude.settings`, by default `~/.claude/settings.json`), so the key
@@ -594,7 +607,8 @@ to fix it with Oracle's error (the Shift-F6 preview), **Esc** drops it. The
 key can be changed (`ai_generate` in `[keys]`). Claude writes the SQL at
 `generate_effort` (default `medium`; `high`, `xhigh` or `max` think longer
 over harder queries, which takes longer and costs more; `low` is quickest).
-Local models have no effort setting.
+A local model that thinks gets its own `generate_effort` from `[ai.gpu]` /
+`[ai.cpu]` (see Thinking above).
 
 **AI status (Shift-F8).** The page shows the profile in use (model,
 address, context window or efforts, one per line), whether the AI answers,

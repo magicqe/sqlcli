@@ -26,10 +26,17 @@ type Ollama struct {
 	keepAlive string
 	numCtx    int
 	cpu       bool
+	efforts   [3]string // thinking for inline completion, fixes, SQL
 	client    *http.Client
 
 	once sync.Once
 	fim  string // "insert" (API suffix), "qwen", "starcoder", "codestral", "deepseek" or "" (no FIM)
+	// thinking: whether the model thinks, and the values its "think" takes
+	// (false, true, "low", "high" ...; none listed = true / false)
+	thinks   bool
+	thinkVal []any
+	detected bool
+	mu       sync.Mutex // guards the detected fields for Details (another goroutine)
 }
 
 func newOllama(name string, c config.AILocal, cpu bool) *Ollama {
@@ -38,7 +45,8 @@ func newOllama(name string, c config.AILocal, cpu bool) *Ollama {
 		ep = "http://localhost:11434"
 	}
 	return &Ollama{name: name, endpoint: ep, model: c.Model, keepAlive: c.KeepAlive, numCtx: c.NumCtx, cpu: cpu,
-		client: &http.Client{Timeout: 5 * time.Minute}}
+		efforts: [3]string{c.Effort, c.FixEffort, c.GenEffort},
+		client:  &http.Client{Timeout: 5 * time.Minute}}
 }
 
 func (o *Ollama) Name() string   { return o.name }
@@ -54,13 +62,25 @@ var fimTokens = map[string][3]string{ // prefix, suffix, middle markers
 // stops end a raw FIM generation.
 var stops = []string{"<|endoftext|>", "<|fim_pad|>", "<|file_sep|>", "<|im_end|>", "<|fim_prefix|>", "<file_sep>", "<｜end▁of▁sentence｜>", "</s>"}
 
-// detect finds how the model does fill-in-the-middle.
+// detect finds how the model does fill-in-the-middle and thinking.
 func (o *Ollama) detect(ctx context.Context) {
 	var show struct {
 		Capabilities []string `json:"capabilities"`
+		Thinking     struct {
+			Values []any `json:"values"`
+		} `json:"thinking"`
 	}
 	if b, err := o.post(ctx, "/api/show", map[string]any{"model": o.model}); err == nil {
 		_ = json.Unmarshal(b, &show)
+	}
+	o.mu.Lock() // Details reads these from the UI
+	defer o.mu.Unlock()
+	o.thinkVal = show.Thinking.Values
+	o.detected = true
+	for _, c := range show.Capabilities {
+		if c == "thinking" {
+			o.thinks = true
+		}
 	}
 	for _, c := range show.Capabilities {
 		if c == "insert" {
@@ -107,6 +127,9 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 	switch o.fim {
 	case "insert":
 		body["prompt"], body["suffix"] = prefix, r.Suffix
+		if v, ok := thinkValue(o.thinks, o.thinkVal, o.efforts[0]); ok { // raw prompts bypass thinking
+			body["think"] = v
+		}
 	case "codestral":
 		body["prompt"], body["raw"] = "[SUFFIX]"+r.Suffix+"[PREFIX]"+prefix, true
 	case "":
@@ -132,11 +155,22 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 
 // Ask sends a chat question (system instructions and the question).
 func (o *Ollama) Ask(ctx context.Context, system, question string) (string, error) {
+	o.once.Do(func() { o.detect(ctx) })
 	opt := o.options()
 	opt["temperature"], opt["num_predict"] = 0.1, 4096
 	delete(opt, "stop") // the FIM stops don't apply to chat
 	body := map[string]any{"model": o.model, "stream": false, "options": opt,
 		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": question}}}
+	effort := o.efforts[1]
+	if isGenerate(ctx) {
+		effort = o.efforts[2]
+	}
+	if v, ok := thinkValue(o.thinks, o.thinkVal, effort); ok {
+		body["think"] = v
+		if v != false {
+			opt["num_predict"] = 32768 // the thinking counts too: room for it and the answer
+		}
+	}
 	if o.keepAlive != "" {
 		body["keep_alive"] = o.keepAlive
 	}
@@ -174,6 +208,7 @@ func stripThink(s string) string {
 
 // Warm loads the model (an empty prompt) so the first suggestion is fast.
 func (o *Ollama) Warm(ctx context.Context) error {
+	o.once.Do(func() { o.detect(ctx) }) // also what the status page shows
 	body := map[string]any{"model": o.model, "prompt": "", "stream": false, "options": o.options()}
 	if o.keepAlive != "" {
 		body["keep_alive"] = o.keepAlive
@@ -229,6 +264,25 @@ func (o *Ollama) Details() []Detail {
 	if o.keepAlive != "" {
 		d = append(d, Detail{"Keep loaded", o.keepAlive})
 	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for i, name := range []string{"Inline effort", "Fix effort", "SQL effort"} {
+		v := o.efforts[i]
+		switch t, ok := thinkValue(o.thinks, o.thinkVal, v); {
+		case !o.detected:
+		case !ok:
+			v += " (the model doesn't think)"
+		case i == 0 && o.fim != "insert":
+			v += " (completion without thinking)"
+		case t == false:
+			v += " (thinking off)"
+		case t == true:
+			v += " (thinking on)"
+		case t != v:
+			v += fmt.Sprintf(" (sent as %v: the model's levels are %v)", t, o.thinkVal)
+		}
+		d = append(d, Detail{name, v})
+	}
 	return d
 }
 
@@ -240,4 +294,53 @@ type ollamaUsage struct {
 
 func (u ollamaUsage) report(ctx context.Context) {
 	reportUsage(ctx, Usage{In: u.PromptEvalCount, Out: u.EvalCount})
+}
+
+// effortRank orders the effort levels.
+var effortRank = map[string]int{"off": 0, "low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+
+// thinkValue is the "think" to send for an effort: the model's highest
+// level not above it (or its lowest), true / false for a model without
+// levels; ok = false for a model that doesn't think (nothing is sent).
+func thinkValue(thinks bool, values []any, effort string) (any, bool) {
+	if !thinks || effort == "" {
+		return nil, false
+	}
+	var levels []string
+	canOff := len(values) == 0
+	for _, v := range values {
+		switch v := v.(type) {
+		case bool:
+			canOff = canOff || !v
+		case string:
+			if v == "off" {
+				canOff = true
+			} else if _, ok := effortRank[v]; ok {
+				levels = append(levels, v)
+			}
+		}
+	}
+	if effort == "off" {
+		if canOff {
+			return false, true
+		}
+		effort = "low" // it always thinks: as little as it can
+	}
+	if len(levels) == 0 {
+		return true, true
+	}
+	best, lowest := "", ""
+	for _, l := range levels {
+		r := effortRank[l]
+		if lowest == "" || r < effortRank[lowest] {
+			lowest = l
+		}
+		if r <= effortRank[effort] && (best == "" || r > effortRank[best]) {
+			best = l
+		}
+	}
+	if best == "" {
+		best = lowest
+	}
+	return best, true
 }
