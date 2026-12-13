@@ -317,6 +317,36 @@ func TestAINotInComments(t *testing.T) {
 	if len(f.reqs) != 0 || m.ed.Ghost() != "" {
 		t.Fatalf("no suggestion in a comment: %d request(s)", len(f.reqs))
 	}
+	// a suggestion that is (or ends in) a comment: the comment is cut off
+	for _, c := range [][2]string{
+		{"-- and their speeds", ""},
+		{"\n-- top 10 interfaces", ""},
+		{"from dual; -- one row", "from dual;"},
+		{"from dual\n/* note */\nwhere 1=1", "from dual"},
+		{"'--' from dual", "'--' from dual"},
+		{"select 1 from dual", "select 1 from dual"},
+	} {
+		if got := cutComment(c[0]); got != c[1] {
+			t.Errorf("cutComment(%q) = %q, want %q", c[0], got, c[1])
+		}
+	}
+	// a stray quote earlier in the panel doesn't hide a -- on the current line
+	m3, f3 := aiModel("from dual")
+	m3.ed.SetText("prompt It's done\nselect 1 from dual;\n-- top 10 interfaces by")
+	m3.ed.SetCursor(2, 23)
+	typeText(m3, " ")
+	if len(f3.reqs) != 0 {
+		t.Fatalf("a stray quote above: %d request(s)", len(f3.reqs))
+	}
+
+	m2, f2 := aiModel("-- with the speed in bits")
+	m2.ed.SetText("-- top 10 interfaces")
+	m2.ed.SetCursor(0, 20)
+	press(m2, key(tea.KeyEnter)) // the next line: not a comment, but the model writes one
+	if len(f2.reqs) != 1 || m2.ed.Ghost() != "" {
+		t.Fatalf("a comment suggestion should be dropped: %d request(s), ghost %q", len(f2.reqs), m2.ed.Ghost())
+	}
+
 	m.cfg.AI.InComments = true // in_comments = true
 	typeText(m, "x")
 	if len(f.reqs) != 1 || m.ed.Ghost() != "highest speed" {

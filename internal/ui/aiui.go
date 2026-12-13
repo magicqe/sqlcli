@@ -122,7 +122,9 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 	if strings.TrimSpace(string(cur[col:])) != "" {
 		return nil // only at the end of a line: no suggestions inside text
 	}
-	if !m.cfg.AI.InComments && inComment(lines, row, col) {
+	if !m.cfg.AI.InComments && (inComment(lines, row, col) || inComment(lines[row:row+1], 0, col)) {
+		// the second check reads the line alone: a stray quote earlier in
+		// the panel (prompt It's done) can't hide a -- on this line
 		return nil // writing a comment (or a Shift-F7 request): no suggestions
 	}
 	before := strings.Join(lines[:row], "\n")
@@ -183,6 +185,9 @@ func (m *Model) aiSuggested(msg aiSuggestMsg) {
 		return
 	}
 	m.aiState = 1 // the provider answered
+	if !m.cfg.AI.InComments {
+		msg.text = cutComment(msg.text) // the model went on writing a comment
+	}
 	if msg.tab != m.id || m.ed.Text() != msg.snapshot || msg.text == "" || m.ed.PopupOpen() {
 		return
 	}
@@ -360,4 +365,29 @@ func qStart(line []rune, i int) bool {
 		return true
 	}
 	return (line[i-1] == 'n' || line[i-1] == 'N') && !ident(i-2)
+}
+
+// cutComment cuts a suggestion where a -- or /* comment starts (outside
+// strings); "" if nothing but a comment (and blanks) is left.
+func cutComment(s string) string {
+	r := []rune(s)
+	var quote rune // ', " or 0
+	for i := 0; i < len(r); i++ {
+		c := r[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case i+1 < len(r) && (c == '-' && r[i+1] == '-' || c == '/' && r[i+1] == '*'):
+			out := strings.TrimRight(string(r[:i]), " \t\n")
+			if strings.TrimSpace(out) == "" {
+				return ""
+			}
+			return out
+		}
+	}
+	return s
 }

@@ -13,7 +13,7 @@ All notable changes to sqlcli. The format follows
 - **AI log**: `log_file` in `[ai]` records everything sent to the AI and its answers.
 - **Thinking for local models**: `effort`, `fix_effort`, `generate_effort` in `[ai.gpu]` / `[ai.cpu]` set the thinking level of models that think (qwen4, gpt-oss, qwen3.6 …): the model's highest level not above the setting is sent; models that don't think get nothing.
 - `generate_effort` in `[ai.claude]` (default medium): Claude's effort for writing SQL (Shift-F7), apart from `fix_effort`.
-- `in_comments` in `[ai]` (default false): no inline suggestions while writing a `--` or `/* */` comment.
+- `in_comments` in `[ai]` (default false): no inline suggestions while writing a `--` or `/* */` comment (a stray quote earlier in the panel doesn't hide a `--` on the current line), and suggestions the model writes as comments are cut off.
 - `num_ctx` for local models (default 32768): Ollama's default context window cut the schema off long prompts.
 - **AI fix** (Shift-F6): after an error or compilation errors the AI corrects the statement; a preview shows the reason and a line diff; Enter replaces it in the editor, `r` replaces and runs it, `c` copies it.
 - **AI SQL** (Shift-F7): the AI writes SQL for the `--` comment at the cursor (or a typed request) with the schema as context (all tables when they fit `max_tables`, otherwise the tables matching the request in names, columns or comments, plus their foreign-key partners); Oracle parses it without running it; Enter inserts it below the comment, `r` inserts and runs it, `f` fixes what Oracle rejected.
