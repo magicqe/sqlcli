@@ -663,9 +663,13 @@ whatever the request. Tables a request needs beyond that (the ones its
 statement uses, or that match its words) are sent after it, with the
 request. Because the start is identical:
 
-- **Claude** reads it from its prompt cache: one cache entry per
-  connection, shared by all three kinds of request, at a small part of the
+- **Claude** reads it from its prompt cache, at a small part of the
   normal input price (on Opus 5.5 $0.20 instead of $4 per million tokens).
+  Requests at the same effort share one cache entry per connection; a
+  different effort needs its own (on Opus 5.5 a change of effort makes the
+  cache be written again), so with the default `inline_effort = "low"` and
+  `fix_effort` / `generate_effort = "medium"` there are two: one for inline
+  completion, one for fixes and SQL.
   The first request writes it (1.25× the normal price). A cache entry lives
   `cache_ttl` after each use (`"5m"`, the default, or `"1h"`, whose write
   costs 2×: worth it if you often pause 5–60 minutes between AI requests).
