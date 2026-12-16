@@ -5,6 +5,8 @@ All notable changes to sqlcli. The format follows
 
 ## [Unreleased]
 
+## [0.2] - 2026-12-16
+
 ### Added
 
 - **AI completion**: ghost-text suggestions while typing (Tab accepts, Esc drops) from a local model through Ollama on the GPU or CPU, or from Claude (API key and proxy address from the environment or Claude Code's `settings.json`); schema context (names, columns, foreign keys) per connection; `AI gpu|cpu|claude|off` switches; `[ai]` settings with a metadata policy and per-connection switches.
@@ -22,11 +24,6 @@ All notable changes to sqlcli. The format follows
 - `num_ctx` for local models (default 32768): Ollama's default context window cut the schema off long prompts.
 - **AI fix** (Shift-F6): after an error or compilation errors the AI corrects the statement; a preview shows the reason and a line diff; Enter replaces it in the editor, `r` replaces and runs it, `c` copies it.
 - **AI SQL** (Shift-F7): the AI writes SQL for the `--` comment at the cursor (or a typed request) with the schema as context (all tables when they fit `max_tables`, otherwise the tables matching the request in names, columns or comments, plus their foreign-key partners); Oracle parses it without running it; Enter inserts it below the comment, `r` inserts and runs it, `f` fixes what Oracle rejected.
-
-## [0.2] - 2026-12-11
-
-### Added
-
 - **Import** of CSV, TSV, XLSX and JSON files into an existing table or a new one (types guessed): Shift-I in the object tree with a preview, or `IMPORT 'file' INTO table [DELETE] [SHEET 'name']`; batches in the tab's transaction; bad rows skipped into `file.bad`; `[import]` settings. In the preview, `S` writes the `CREATE TABLE` and `INSERT` statements into a new SQL tab instead.
 - **Editor**
   - Code completion for tables, columns and package members (`editor.completion`).
