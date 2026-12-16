@@ -23,6 +23,7 @@ import (
 type fixState struct {
 	stmt, errText string // what failed
 	code, why     string // the AI's fix
+	tab           int    // the tab the statement failed in
 	top           int
 }
 
@@ -90,7 +91,7 @@ func (m *Model) aiFixed(msg aiFixMsg) {
 		return
 	}
 	m.aiState = 1
-	m.fix = &fixState{stmt: msg.stmt, errText: msg.errText, code: msg.code, why: msg.why}
+	m.fix = &fixState{stmt: msg.stmt, errText: msg.errText, code: msg.code, why: msg.why, tab: m.id} // onTab: the request's tab
 	m.mode = modeAIFix
 	m.status = ""
 }
@@ -117,7 +118,7 @@ func (m *Model) updateAIFix(key string) tea.Cmd {
 		return copyToClipboard(f.code)
 	case "enter", "r", "R":
 		m.fix, m.mode = nil, modeNormal
-		m.focusEditor()
+		m.toTab(f.tab) // back to the tab the statement failed in
 		replaced := m.replaceStatement(f.stmt, f.code)
 		if key == "enter" {
 			if replaced {

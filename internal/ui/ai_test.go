@@ -558,3 +558,40 @@ func TestAIGenerateIntoRequestTab(t *testing.T) {
 		t.Fatalf("one undo step: %q", m.ed.Text())
 	}
 }
+
+// The real flow: the answer arrives while another tab is active; Enter
+// writes the SQL (and a fix) into the tab the request came from.
+func TestAIAnswerWhileOnAnotherTab(t *testing.T) {
+	m, f := aiModel("```sql\nselect * from mrtg_log;\n```")
+	m.cfg.AI.GenComment = ""
+	m.ed.SetText("-- top 10 interfaces")
+	m.ed.SetCursor(0, 5)
+	reqTab := m.tab
+	_, cmd := m.Update(key(tea.KeyF7, tea.ModShift)) // asked, not answered yet
+	other := m.newTab()
+	m.switchTab(m.tabIndex(other))
+	m.ed.SetText("select 'other' from dual;")
+	drain(m, cmd) // the answer arrives on the other tab
+	if m.mode != modeAIGen || m.tab != other {
+		t.Fatalf("preview: mode %v", m.mode)
+	}
+	press(m, key(tea.KeyEnter))
+	if m.tab != reqTab || reqTab.ed.Text() != "-- top 10 interfaces\nselect * from mrtg_log;" || other.ed.Text() != "select 'other' from dual;" {
+		t.Fatalf("request tab %q, other tab %q", reqTab.ed.Text(), other.ed.Text())
+	}
+
+	// Shift-F6 the same way
+	f.answer = "```sql\nselect name from emp;\n```\nWhy: NAM is NAME."
+	reqTab.ed.SetText("select nam from emp;")
+	m.fixStmt, m.fixErr = "select nam from emp;", "ORA-00904"
+	_, cmd = m.Update(key(tea.KeyF6, tea.ModShift))
+	m.switchTab(m.tabIndex(other))
+	drain(m, cmd)
+	if m.mode != modeAIFix {
+		t.Fatalf("fix preview: mode %v, status %q", m.mode, m.status)
+	}
+	press(m, key(tea.KeyEnter))
+	if m.tab != reqTab || reqTab.ed.Text() != "select name from emp;" || other.ed.Text() != "select 'other' from dual;" {
+		t.Fatalf("fix: request tab %q, other tab %q", reqTab.ed.Text(), other.ed.Text())
+	}
+}
