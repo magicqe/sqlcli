@@ -599,7 +599,8 @@ the tables that match the request's words in their names, column names or
 comments — parts of names match by prefix, so "interfaces" finds
 `DEVICE_INT` and "speed" finds a table with `IN_SPEED`; the tables covering
 words not yet covered come first — then the tables joined to them by
-foreign keys, so it can write the joins. Oracle then **parses** each generated query or DML
+foreign keys, so it can write the joins. (How the description is split
+and cached: see Schema caching below.) Oracle then **parses** each generated query or DML
 statement (`DBMS_SQL.PARSE`: names, types and privileges are checked,
 nothing runs). The preview shows the SQL and `✓ Oracle parsed it` or
 `✗ Oracle rejected it: ORA-…`. **Enter** inserts it into the SQL panel the
@@ -652,6 +653,26 @@ question, then the answer with the time it took and its tokens, the error,
 or `stopped`.
 The log can grow quickly with inline suggestions on; empty (the default)
 writes nothing.
+
+**Schema caching.** Every request on a connection — inline completion, a
+fix, a SQL request — starts with the same schema text: the connection's
+description, built once (sorted; read again after DDL or with `r` on the
+AI status page). With at most `max_tables` tables and views it describes
+them all; with more, the `max_tables` tables with the most foreign keys,
+whatever the request. Tables a request needs beyond that (the ones its
+statement uses, or that match its words) are sent after it, with the
+request. Because the start is identical:
+
+- **Claude** reads it from its prompt cache: one cache entry per
+  connection, shared by all three kinds of request, at a small part of the
+  normal input price (on Opus 5.5 $0.20 instead of $4 per million tokens).
+  The first request writes it (1.25× the normal price). A cache entry lives
+  `cache_ttl` after each use (`"5m"`, the default, or `"1h"`, whose write
+  costs 2×: worth it if you often pause 5–60 minutes between AI requests).
+  The AI status page shows how much input was read from the cache.
+- **Ollama** reuses what it has already processed of the prompt: with a
+  schema of about 22,000 tokens a fix after a SQL request took 0.1 s of
+  prompt processing instead of 12.6 s.
 
 **Metadata policy.** Local profiles always get the schema description. For
 Claude it is sent only with `send_metadata = true` (the default); a

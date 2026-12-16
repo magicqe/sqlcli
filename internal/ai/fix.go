@@ -18,12 +18,9 @@ Use only tables, columns and packages that are in the schema; never invent names
 For a PL/SQL unit, return the whole CREATE statement. Do not add a "/" line.`
 
 // Fix asks the model to correct a statement.
-func Fix(ctx context.Context, p Provider, stmt, errText, schema string) (code, why string, err error) {
-	system := fixInstructions
-	if schema != "" {
-		system += "\n\nSchema:\n" + schema
-	}
-	answer, err := p.Ask(ctx, system, "Error:\n"+strings.TrimSpace(errText)+"\n\nStatement:\n"+strings.TrimSpace(stmt))
+func Fix(ctx context.Context, p Provider, stmt, errText string, schema Schema) (code, why string, err error) {
+	answer, err := p.Ask(ctx, Question{Schema: schema, Instructions: fixInstructions,
+		Text: "Error:\n" + strings.TrimSpace(errText) + "\n\nStatement:\n" + strings.TrimSpace(stmt)})
 	if err != nil {
 		return "", "", err
 	}

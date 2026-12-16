@@ -192,3 +192,19 @@ func TestGenerateDefaults(t *testing.T) {
 		t.Fatalf("off: %q", cfg.AI.GenComment)
 	}
 }
+
+func TestCacheTTL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("[ai]\nuse = \"claude\"\n"), 0o600)
+	if cfg, err := Load(path); err != nil || cfg.AI.Claude.CacheTTL != "5m" {
+		t.Fatalf("default: %v", err)
+	}
+	os.WriteFile(path, []byte("[ai.claude]\ncache_ttl = \"1h\"\n"), 0o600)
+	if cfg, err := Load(path); err != nil || cfg.AI.Claude.CacheTTL != "1h" {
+		t.Fatalf("1h: %v", err)
+	}
+	os.WriteFile(path, []byte("[ai.claude]\ncache_ttl = \"10m\"\n"), 0o600)
+	if _, err := Load(path); err == nil || !strings.Contains(err.Error(), "claude.cache_ttl") {
+		t.Fatalf("bad value: %v", err)
+	}
+}

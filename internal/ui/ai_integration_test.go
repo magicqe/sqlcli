@@ -28,7 +28,7 @@ func TestUIAIWithOllama(t *testing.T) {
 
 	cache := ai.NewSchemaCache()
 	schema, err := cache.Build(ctx, m.conn, "select * from sqlcli_test_ai_orders where ", "", 30)
-	if err != nil || !strings.Contains(schema, "TABLE SQLCLI_TEST_AI_ORDERS (ORDER_ID NUMBER NOT NULL, CUSTOMER_NAME VARCHAR2(100), ORDER_TOTAL NUMBER(12,2), ORDERED_AT DATE)") {
+	if err != nil || !strings.Contains(schema.Shared+schema.Extra, "TABLE SQLCLI_TEST_AI_ORDERS (ORDER_ID NUMBER NOT NULL, CUSTOMER_NAME VARCHAR2(100), ORDER_TOTAL NUMBER(12,2), ORDERED_AT DATE)") {
 		t.Fatalf("schema: %v\n%s", err, schema)
 	}
 	p, _ := ai.New(config.AI{GPU: config.AILocal{Endpoint: "http://localhost:11434", Model: model, KeepAlive: "10m"}}, "gpu")
@@ -134,18 +134,27 @@ func TestAISchemaForRequest(t *testing.T) {
 	run(m, "comment on column sqlcli_test_ai_traffic.in_speed is 'incoming bits per second'")
 	const req = "get top 10 interfaces by speed in last 24 hours"
 
-	all, err := ai.NewSchemaCache().BuildFor(ctx, m.conn, req, "", 1000)
+	cache := ai.NewSchemaCache()
+	allS, err := cache.BuildFor(ctx, m.conn, req, "", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(all, "IN_SPEED NUMBER /* incoming bits per second */") || !strings.Contains(all, "IF_NAME VARCHAR2(100)") {
-		t.Fatalf("all tables should be described:\n%s", all)
+	all := allS.Shared
+	if allS.Extra != "" || !strings.Contains(all, "IN_SPEED NUMBER /* incoming bits per second */") || !strings.Contains(all, "IF_NAME VARCHAR2(100)") {
+		t.Fatalf("all tables should be in the shared part:\n%s\nextra:\n%s", all, allS.Extra)
 	}
-	few, err := ai.NewSchemaCache().BuildFor(ctx, m.conn, req, "", 4)
+	// the shared part is the same whatever the request or the editor text: one cache entry
+	other, _ := cache.BuildFor(ctx, m.conn, "customers by country", "select * from sqlcli_test_ai_traffic;", 1000)
+	inline, _ := cache.Build(ctx, m.conn, "select * from sqlcli_test_ai_device_int where ", "", 1000)
+	if other.Shared != all || inline.Shared != all {
+		t.Fatal("the shared description should not depend on the request")
+	}
+	fewS, err := ai.NewSchemaCache().BuildFor(ctx, m.conn, req, "", 4)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d bytes (all), %d bytes (4 tables):\n%s", len(all), len(few), few)
+	few := fewS.Shared + fewS.Extra
+	t.Logf("%d bytes (all), %d bytes shared + %d bytes extra (4 tables):\nEXTRA:\n%s", len(all), len(fewS.Shared), len(fewS.Extra), fewS.Extra)
 	if !strings.Contains(few, "TABLE SQLCLI_TEST_AI_TRAFFIC (") || !strings.Contains(few, "TABLE SQLCLI_TEST_AI_DEVICE_INT (") ||
 		!strings.Contains(few, "foreign key INT_ID -> SQLCLI_TEST_AI_DEVICE_INT(INT_ID)") {
 		t.Fatalf("the matching tables should be described:\n%s", few)

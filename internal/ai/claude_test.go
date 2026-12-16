@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -44,10 +45,10 @@ func TestClaudeEfforts(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, _, err := Fix(ctx, p, "select 1 from dua", "ORA-00942", ""); err != nil {
+	if _, _, err := Fix(ctx, p, "select 1 from dua", "ORA-00942", Schema{}); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := Generate(ctx, p, "one row", "", ""); err != nil || code != "select 1 from dual;" {
+	if code, err := Generate(ctx, p, "one row", "", Schema{}); err != nil || code != "select 1 from dual;" {
 		t.Fatalf("generate: %q %v", code, err)
 	}
 	if _, err := p.Complete(ctx, Request{Prefix: "select "}); err != nil {
@@ -66,7 +67,7 @@ func TestClaudeEfforts(t *testing.T) {
 	if len(efforts) != 4 || efforts[0] != "medium" || efforts[1] != "high" || efforts[2] != "low" {
 		t.Fatalf("efforts sent: %v", efforts)
 	}
-	want := []Detail{{"Model", "claude-opus-5-5"}, {"Address", srv.URL}, {"Inline effort", "low"}, {"Fix effort", "medium"}, {"SQL effort", "high"}}
+	want := []Detail{{"Model", "claude-opus-5-5"}, {"Address", srv.URL}, {"Inline effort", "low"}, {"Fix effort", "medium"}, {"SQL effort", "high"}, {"Cache", "schema cached for 5m after each use (cache_ttl)"}}
 	if d := Details(p); fmt.Sprint(d) != fmt.Sprint(want) {
 		t.Fatalf("details: %v", d)
 	}
@@ -92,7 +93,7 @@ func TestOllamaTokens(t *testing.T) {
 	if out, err := w.Complete(ctx, Request{Prefix: "select 1 "}); err != nil || out != "from dual" {
 		t.Fatalf("complete: %q %v", out, err)
 	}
-	if _, err := w.Ask(ctx, "sys", "q"); err != nil {
+	if _, err := w.Ask(ctx, Question{Instructions: "sys", Text: "q"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := mon.Recent()
@@ -102,5 +103,56 @@ func TestOllamaTokens(t *testing.T) {
 	tot := mon.Totals()
 	if len(tot) != 1 || tot[0].Profile != "gpu" || tot[0].Requests != 2 || tot[0].Input() != 3212 || tot[0].Out != 34 {
 		t.Fatalf("totals: %+v", tot)
+	}
+}
+
+// Inline completion, fixes and SQL on one connection start with the same
+// bytes, marked for the cache: one cache entry per connection.
+func TestClaudeSharedSchemaCache(t *testing.T) {
+	var mu sync.Mutex
+	var systems []any
+	var users []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		systems = append(systems, body["system"])
+		users = append(users, body["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"m","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"x"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`)
+	}))
+	defer srv.Close()
+	t.Setenv("ANTHROPIC_API_KEY", "test-key")
+	for _, ttl := range []string{"5m", "1h"} {
+		systems, users = nil, nil
+		p, err := New(config.AI{Claude: config.AIClaude{BaseURL: srv.URL, Settings: filepath.Join(t.TempDir(), "none.json"), CacheTTL: ttl}}, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := context.Background()
+		shared := "Oracle database, current schema.\nTABLE EMP (ID NUMBER)\nTables: EMP\n"
+		p.Complete(ctx, Request{Prefix: "select ", Schema: Schema{Shared: shared, Extra: "TABLE X (A NUMBER)\n"}})
+		Fix(ctx, p, "select nam from emp", "ORA-00904", Schema{Shared: shared})
+		Generate(ctx, p, "all employees", "", Schema{Shared: shared, Extra: "TABLE Y (B NUMBER)\n"})
+		mu.Lock()
+		if len(systems) != 3 {
+			t.Fatalf("%d requests", len(systems))
+		}
+		first := func(i int) map[string]any { return systems[i].([]any)[0].(map[string]any) }
+		for i := range systems {
+			if fmt.Sprint(first(i)) != fmt.Sprint(first(0)) {
+				t.Errorf("ttl %s: request %d starts differently:\n%v\n%v", ttl, i, first(i), first(0))
+			}
+		}
+		cc := first(0)["cache_control"].(map[string]any)
+		if cc["type"] != "ephemeral" || (ttl == "1h") != (cc["ttl"] == "1h") || !strings.HasSuffix(first(0)["text"].(string), shared) {
+			t.Errorf("ttl %s: cache control %v", ttl, cc)
+		}
+		if !strings.HasPrefix(users[0], "More tables for this request:\nTABLE X (A NUMBER)\n") || strings.Contains(users[1], "More tables") ||
+			!strings.HasPrefix(users[2], "More tables for this request:\nTABLE Y (B NUMBER)\n") {
+			t.Errorf("ttl %s: user messages %q", ttl, users)
+		}
+		mu.Unlock()
 	}
 }

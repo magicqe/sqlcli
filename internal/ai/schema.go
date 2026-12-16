@@ -27,6 +27,7 @@ type connSchema struct {
 	comments map[string]string            // table -> its comment
 	fks      map[string][]string          // table -> its foreign keys
 	desc     map[string]string            // table -> its description (built once)
+	shared   map[int]*sharedDesc          // max_tables -> the connection's shared description
 }
 
 func NewSchemaCache() *SchemaCache { return &SchemaCache{conns: map[string]*connSchema{}} }
@@ -49,7 +50,7 @@ func (s *SchemaCache) get(ctx context.Context, conn *db.Conn) (*connSchema, erro
 	if err != nil {
 		return nil, err
 	}
-	cs = &connSchema{objects: objs, cols: map[string][]db.SchemaColumn{}, desc: map[string]string{}}
+	cs = &connSchema{objects: objs, cols: map[string][]db.SchemaColumn{}, desc: map[string]string{}, shared: map[int]*sharedDesc{}}
 	if cols, err := conn.SchemaColumns(ctx); err == nil {
 		for _, c := range cols {
 			cs.cols[c.Table] = append(cs.cols[c.Table], c)
@@ -100,17 +101,123 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // maxNames is how many other object names are listed.
 const maxNames = 400
 
-// maxSchemaChars caps the description (about 20,000 tokens): it must fit
-// the model's context with the instructions and the question.
-const maxSchemaChars = 80000
+// The description must fit the model's context with the instructions and
+// the question: the shared part at most maxSharedChars (about 15,000
+// tokens), a request's extra tables at most maxExtraChars.
+const (
+	maxSharedChars = 60000
+	maxExtraChars  = 20000
+)
 
-// Build describes the schema for inline completion: stmt is the statement
-// at the cursor, word the identifier being typed, max the tables described
-// in full (those the statement uses, then those the word starts).
-func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word string, max int) (string, error) {
+// sharedDesc is a connection's shared description and the tables it
+// describes in full.
+type sharedDesc struct {
+	text string
+	in   map[string]bool
+}
+
+// Shared is the connection's description: the same text for every request
+// (sorted, built once), so a provider can cache it. With at most max
+// tables and views all are described in full; otherwise the max most
+// connected ones (by foreign keys), a choice that doesn't depend on the
+// request. Then the names of all tables, views and stored code.
+func (s *SchemaCache) Shared(ctx context.Context, conn *db.Conn, max int) (string, error) {
 	cs, err := s.get(ctx, conn)
 	if err != nil {
 		return "", err
+	}
+	return s.shared(cs, max).text, nil
+}
+
+func (s *SchemaCache) shared(cs *connSchema, max int) *sharedDesc {
+	s.mu.Lock()
+	sd := cs.shared[max]
+	s.mu.Unlock()
+	if sd != nil {
+		return sd
+	}
+	kinds, names := cs.kinds()
+	chosen := names
+	if len(names) > max {
+		degree := map[string]int{} // foreign keys from and to the table
+		for t, fks := range cs.fks {
+			degree[t] += len(fks)
+			for _, fk := range fks {
+				degree[fkTarget(fk)]++
+			}
+		}
+		chosen = append([]string(nil), names...)
+		sort.SliceStable(chosen, func(i, j int) bool { return degree[chosen[i]] > degree[chosen[j]] })
+		chosen = chosen[:max]
+		sort.Strings(chosen)
+	}
+	sd = &sharedDesc{in: map[string]bool{}}
+	var b strings.Builder
+	b.WriteString("Oracle database, current schema.\n")
+	for _, t := range chosen {
+		d := s.describe(cs, kinds[t], t)
+		if d == "" || b.Len()+len(d) > maxSharedChars {
+			continue
+		}
+		b.WriteString(d + "\n")
+		sd.in[t] = true
+	}
+	var tables, views, code []string
+	for _, o := range cs.objects {
+		switch o.Type {
+		case "TABLE", "MATERIALIZED VIEW":
+			tables = append(tables, o.Name)
+		case "VIEW":
+			views = append(views, o.Name)
+		case "PACKAGE", "PROCEDURE", "FUNCTION":
+			code = append(code, strings.ToLower(o.Type)+" "+o.Name)
+		}
+	}
+	list := func(label string, names []string) {
+		if len(names) == 0 {
+			return
+		}
+		sort.Strings(names)
+		if len(names) > maxNames {
+			names = names[:maxNames]
+		}
+		b.WriteString(label + ": " + strings.Join(names, ", ") + "\n")
+	}
+	list("Tables", tables)
+	list("Views", views)
+	list("Code", code)
+	sd.text = b.String()
+	s.mu.Lock()
+	cs.shared[max] = sd
+	s.mu.Unlock()
+	return sd
+}
+
+// split is the schema for a request: the shared description, and the
+// picked tables it lacks (within maxExtraChars).
+func (s *SchemaCache) split(cs *connSchema, kinds map[string]string, pick []string, max int) Schema {
+	sd := s.shared(cs, max)
+	var b strings.Builder
+	for _, t := range pick {
+		if sd.in[t] {
+			continue
+		}
+		d := s.describe(cs, kinds[t], t)
+		if d == "" || b.Len()+len(d) > maxExtraChars {
+			continue
+		}
+		b.WriteString(d + "\n")
+	}
+	return Schema{Shared: sd.text, Extra: b.String()}
+}
+
+// Build is the schema for inline completion and fixes: the shared
+// description, plus the tables the statement uses and those the word
+// being typed starts that it lacks.
+func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word string, max int) (Schema, error) {
+	cs, err := s.get(ctx, conn)
+	if err != nil {
+		return Schema{}, err
 	}
 	kinds, names := cs.kinds()
 	var pick []string
@@ -131,7 +238,7 @@ func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word strin
 			}
 		}
 	}
-	return s.render(cs, kinds, pick), nil
+	return s.split(cs, kinds, pick, max), nil
 }
 
 // kinds maps the tables and views to "TABLE" / "VIEW" and lists them sorted.
@@ -153,54 +260,17 @@ func (cs *connSchema) kinds() (map[string]string, []string) {
 	return kinds, names
 }
 
-// render writes the description: the picked tables in full (within
-// maxSchemaChars), then the names of all tables, views and stored code.
-func (s *SchemaCache) render(cs *connSchema, kinds map[string]string, pick []string) string {
-	var tables, views, code []string
-	for _, o := range cs.objects {
-		switch o.Type {
-		case "TABLE", "MATERIALIZED VIEW":
-			tables = append(tables, o.Name)
-		case "VIEW":
-			views = append(views, o.Name)
-		case "PACKAGE", "PROCEDURE", "FUNCTION":
-			code = append(code, strings.ToLower(o.Type)+" "+o.Name)
-		}
-	}
-	var b strings.Builder
-	b.WriteString("Oracle database, current schema.\n")
-	for _, t := range pick {
-		d := s.describe(cs, kinds[t], t)
-		if d == "" || b.Len()+len(d) > maxSchemaChars {
-			continue
-		}
-		b.WriteString(d + "\n")
-	}
-	list := func(label string, names []string) {
-		if len(names) == 0 {
-			return
-		}
-		if len(names) > maxNames {
-			names = names[:maxNames]
-		}
-		b.WriteString(label + ": " + strings.Join(names, ", ") + "\n")
-	}
-	list("Tables", tables)
-	list("Views", views)
-	list("Code", code)
-	return b.String()
-}
-
-// BuildFor describes the schema for a request in words (generating SQL).
-// When the schema has at most max tables and views, all are described.
-// Otherwise they are ranked by how well the request's words match their
+// BuildFor is the schema for a request in words (generating SQL): the
+// shared description, plus the tables that matter for the request that it
+// lacks. When the schema has at most max tables and views, the shared part
+// already describes them all. Otherwise they are ranked by how well the request's words match their
 // names, column names and comments (name parts also match by prefix:
 // DEVICE_INT for "interfaces"); the tables the editor text uses come first,
 // and the tables the picked ones' foreign keys point to follow (for joins).
-func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, editorText string, max int) (string, error) {
+func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, editorText string, max int) (Schema, error) {
 	cs, err := s.get(ctx, conn)
 	if err != nil {
-		return "", err
+		return Schema{}, err
 	}
 	kinds, names := cs.kinds()
 	var pick []string
@@ -218,7 +288,7 @@ func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, edit
 		for _, t := range names {
 			add(t)
 		}
-		return s.render(cs, kinds, pick), nil
+		return s.split(cs, kinds, pick, max), nil
 	}
 	words := requestWords(request)
 	scores := map[string][]int{} // table -> score per word
@@ -289,7 +359,7 @@ func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, edit
 	for _, t := range rest {
 		add(t)
 	}
-	return s.render(cs, kinds, pick), nil
+	return s.split(cs, kinds, pick, max), nil
 }
 
 // fkTarget is the table of a foreign key "COLS -> TABLE(COLS)".

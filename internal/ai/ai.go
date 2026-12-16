@@ -11,11 +11,26 @@ import (
 	"sqlcli/internal/config"
 )
 
+// Schema is the description of the database sent with a request. Shared
+// is the connection's: the same text for every request on it, sent first
+// so the provider can cache it (Claude's prompt cache, Ollama's reuse of a
+// prompt start). Extra describes the tables this request needs that
+// Shared lacks; it goes after the cached part. "" = none.
+type Schema struct{ Shared, Extra string }
+
 // Request is a completion request: the text before and after the cursor,
-// and a description of the relevant schema ("" = none).
+// and the schema.
 type Request struct {
 	Prefix, Suffix string
-	Schema         string
+	Schema         Schema
+}
+
+// Question is a request in words (fixing an error, writing SQL): the
+// schema, the instructions for the task and the question itself.
+type Question struct {
+	Schema       Schema
+	Instructions string
+	Text         string
 }
 
 // Provider completes text at the cursor.
@@ -28,8 +43,8 @@ type Provider interface {
 	External() bool
 	// Warm loads the model ahead of the first request (local models).
 	Warm(ctx context.Context) error
-	// Ask sends a question with system instructions and returns the answer.
-	Ask(ctx context.Context, system, question string) (string, error)
+	// Ask sends a question and returns the answer.
+	Ask(ctx context.Context, q Question) (string, error)
 }
 
 // New makes the provider of a profile ("gpu", "cpu", "claude"); "off" and

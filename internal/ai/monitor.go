@@ -308,21 +308,19 @@ func (w *watched) External() bool { return w.p.External() }
 func (w *watched) Details() []Detail { return Details(w.p) }
 
 func (w *watched) Complete(ctx context.Context, r Request) (string, error) {
-	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), "schema", r.Schema, "before the cursor", r.Prefix, "after the cursor", r.Suffix)
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "complete", "…"+lastLine(r.Prefix), "schema", r.Schema.Shared, "extra tables", r.Schema.Extra,
+		"before the cursor", r.Prefix, "after the cursor", r.Suffix)
 	w.mon.logRequest(c)
 	out, err := w.p.Complete(ctx, r)
 	w.mon.logAnswer(c, out, err)
 	return out, w.mon.end(c, out, err)
 }
 
-func (w *watched) Ask(ctx context.Context, system, question string) (string, error) {
-	instr, schema := system, ""
-	if i := strings.Index(system, "\n\nSchema:\n"); i >= 0 { // Fix and Generate append the schema
-		instr, schema = system[:i], system[i+len("\n\nSchema:\n"):]
-	}
-	ctx, c := w.mon.begin(ctx, w.p.Name(), "ask", firstLine(question), "instructions", instr, "schema", schema, "question", question)
+func (w *watched) Ask(ctx context.Context, q Question) (string, error) {
+	ctx, c := w.mon.begin(ctx, w.p.Name(), "ask", firstLine(q.Text), "schema", q.Schema.Shared, "instructions", q.Instructions,
+		"extra tables", q.Schema.Extra, "question", q.Text)
 	w.mon.logRequest(c)
-	out, err := w.p.Ask(ctx, system, question)
+	out, err := w.p.Ask(ctx, q)
 	w.mon.logAnswer(c, out, err)
 	return out, w.mon.end(c, out, err)
 }

@@ -27,6 +27,7 @@ type Claude struct {
 	effort    anthropic.BetaOutputConfigEffort // inline completion
 	fixEffort anthropic.BetaOutputConfigEffort // fixing errors
 	genEffort anthropic.BetaOutputConfigEffort // generating SQL
+	cacheTTL  string                           // "5m" or "1h": how long the cached schema lives
 	fallbacks atomic.Bool                      // server-side refusal fallbacks (off once the proxy rejects them)
 }
 
@@ -99,7 +100,11 @@ func newClaude(c config.AIClaude) (*Claude, error) {
 	if genEffort == "" {
 		genEffort = anthropic.BetaOutputConfigEffortMedium
 	}
-	cl := &Claude{client: anthropic.NewClient(opts...), model: model, base: base, effort: effort, fixEffort: fixEffort, genEffort: genEffort}
+	cacheTTL := c.CacheTTL
+	if cacheTTL != "1h" {
+		cacheTTL = "5m"
+	}
+	cl := &Claude{client: anthropic.NewClient(opts...), model: model, base: base, effort: effort, fixEffort: fixEffort, genEffort: genEffort, cacheTTL: cacheTTL}
 	cl.fallbacks.Store(true)
 	return cl, nil
 }
@@ -117,22 +122,18 @@ If nothing useful fits, reply with nothing.`
 
 // Complete asks Claude for the text at the cursor.
 func (c *Claude) Complete(ctx context.Context, r Request) (string, error) {
-	system := []anthropic.BetaTextBlockParam{{Text: claudeInstructions}}
-	if r.Schema != "" {
-		system = append(system, anthropic.BetaTextBlockParam{Text: "Schema:\n" + r.Schema, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()})
-	}
 	return c.send(ctx, anthropic.BetaMessageNewParams{
 		Model:        c.model,
 		MaxTokens:    4096,
-		System:       system,
+		System:       c.system(r.Schema, claudeInstructions),
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: c.effort},
-		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(r.Prefix + "<CURSOR>" + r.Suffix))},
+		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(extraPart(r.Schema) + r.Prefix + "<CURSOR>" + r.Suffix))},
 	})
 }
 
 // Ask sends a question: fixing an error at fix_effort, generating SQL
 // (Generate marks its context) at generate_effort.
-func (c *Claude) Ask(ctx context.Context, system, question string) (string, error) {
+func (c *Claude) Ask(ctx context.Context, q Question) (string, error) {
 	effort := c.fixEffort
 	if isGenerate(ctx) {
 		effort = c.genEffort
@@ -140,9 +141,9 @@ func (c *Claude) Ask(ctx context.Context, system, question string) (string, erro
 	return c.send(ctx, anthropic.BetaMessageNewParams{
 		Model:        c.model,
 		MaxTokens:    16000,
-		System:       []anthropic.BetaTextBlockParam{{Text: system, CacheControl: anthropic.NewBetaCacheControlEphemeralParam()}},
+		System:       c.system(q.Schema, q.Instructions),
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: effort},
-		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(question))},
+		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(anthropic.NewBetaTextBlock(extraPart(q.Schema) + q.Text))},
 	})
 }
 
@@ -194,5 +195,35 @@ func (c *Claude) Details() []Detail {
 		base = "api.anthropic.com"
 	}
 	return []Detail{{"Model", c.model}, {"Address", base},
-		{"Inline effort", string(c.effort)}, {"Fix effort", string(c.fixEffort)}, {"SQL effort", string(c.genEffort)}}
+		{"Inline effort", string(c.effort)}, {"Fix effort", string(c.fixEffort)}, {"SQL effort", string(c.genEffort)},
+		{"Cache", "schema cached for " + c.cacheTTL + " after each use (cache_ttl)"}}
+}
+
+// system is the system prompt: the connection's schema first, marked for
+// the prompt cache (every request on the connection starts with the same
+// bytes, so inline completion, fixes and SQL share one cache entry), then
+// the task's instructions.
+func (c *Claude) system(s Schema, instructions string) []anthropic.BetaTextBlockParam {
+	if s.Shared == "" {
+		return []anthropic.BetaTextBlockParam{{Text: instructions}}
+	}
+	cc := anthropic.NewBetaCacheControlEphemeralParam()
+	if c.cacheTTL == "1h" {
+		cc.TTL = anthropic.BetaCacheControlEphemeralTTLTTL1h
+	}
+	return []anthropic.BetaTextBlockParam{
+		{Text: schemaHeader + s.Shared, CacheControl: cc},
+		{Text: instructions},
+	}
+}
+
+// schemaHeader starts the shared schema description.
+const schemaHeader = "Database schema (the tables, views and code the user's SQL can use):\n"
+
+// extraPart is the request's extra tables, ahead of its text.
+func extraPart(s Schema) string {
+	if s.Extra == "" {
+		return ""
+	}
+	return "More tables for this request:\n" + s.Extra + "\n"
 }

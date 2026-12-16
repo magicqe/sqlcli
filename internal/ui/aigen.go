@@ -124,7 +124,7 @@ func (m *Model) startGenerate(request string, after int) tea.Cmd {
 	m.setStatus(fmt.Sprintf("Asking AI %s to write the SQL... (%s: AI status, stop)", m.aiUse, m.keyLabel("ai_status")), false)
 	return func() tea.Msg {
 		defer cancel()
-		schema := ""
+		var schema ai.Schema
 		if sendMeta {
 			schema, _ = cache.BuildFor(ctx, conn, request, text, maxTables)
 		}

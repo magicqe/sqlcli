@@ -32,8 +32,8 @@ func (f *fakeAI) Complete(_ context.Context, r ai.Request) (string, error) {
 func (f *fakeAI) Name() string               { return "gpu" }
 func (f *fakeAI) External() bool             { return f.external }
 func (f *fakeAI) Warm(context.Context) error { return nil }
-func (f *fakeAI) Ask(_ context.Context, system, q string) (string, error) {
-	f.asks = append(f.asks, system+"\n---\n"+q)
+func (f *fakeAI) Ask(_ context.Context, q ai.Question) (string, error) {
+	f.asks = append(f.asks, q.Schema.Shared+q.Instructions+"\n---\n"+q.Schema.Extra+q.Text)
 	return f.answer, nil
 }
 
@@ -112,7 +112,7 @@ func TestAICommandAndMetadata(t *testing.T) {
 	m.ed.SetText("select ")
 	m.ed.SetCursor(0, 7)
 	typeText(m, "x")
-	if len(f.reqs) == 0 || f.reqs[0].Schema != "" {
+	if len(f.reqs) == 0 || f.reqs[0].Schema != (ai.Schema{}) {
 		t.Fatalf("no metadata: %+v", f.reqs)
 	}
 	// AI command: shows and switches the profile
@@ -362,7 +362,7 @@ type blockingAI struct {
 	started chan struct{}
 }
 
-func (b *blockingAI) Ask(ctx context.Context, _, _ string) (string, error) {
+func (b *blockingAI) Ask(ctx context.Context, _ ai.Question) (string, error) {
 	close(b.started)
 	<-ctx.Done()
 	return "", ctx.Err()
@@ -375,7 +375,7 @@ func TestAIStatusPage(t *testing.T) {
 	m.aiState = 1
 	done := make(chan error)
 	go func() {
-		_, err := m.aiProv.Ask(ai.WithLabel(context.Background(), "generate", "top 10 interfaces by speed"), "sys", "q")
+		_, err := m.aiProv.Ask(ai.WithLabel(context.Background(), "generate", "top 10 interfaces by speed"), ai.Question{Instructions: "sys", Text: "q"})
 		done <- err
 	}()
 	<-b.started
@@ -403,7 +403,7 @@ func TestAIStatusPage(t *testing.T) {
 		}
 	}
 	// a request with a schema: the page names it, Enter shows what was sent
-	if _, err := m.aiProv.Complete(ai.WithLabel(context.Background(), "inline", ""), ai.Request{Prefix: "select * from emp ", Schema: "TABLE EMP (ID NUMBER)"}); err != nil {
+	if _, err := m.aiProv.Complete(ai.WithLabel(context.Background(), "inline", ""), ai.Request{Prefix: "select * from emp ", Schema: ai.Schema{Shared: "TABLE EMP (ID NUMBER)"}}); err != nil {
 		t.Fatal(err)
 	}
 	m.Update(aiStatusTickMsg{})
@@ -470,7 +470,7 @@ func TestAIStatusTokens(t *testing.T) {
 		t.Fatalf("no tokens yet:\n%s", s)
 	}
 	for range 2 {
-		if _, err := ai.Generate(context.Background(), m.aiProv, "one row", "", ""); err != nil {
+		if _, err := ai.Generate(context.Background(), m.aiProv, "one row", "", ai.Schema{}); err != nil {
 			t.Fatal(err)
 		}
 	}

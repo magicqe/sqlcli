@@ -161,7 +161,7 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 	m.aiCancel, m.aiPending = cancel, true
 	return func() tea.Msg {
 		defer cancel()
-		schema := ""
+		var schema ai.Schema
 		if sendMeta {
 			schema, _ = cache.Build(ctx, conn, stmt, word, maxTables) // without it the model still completes
 		}

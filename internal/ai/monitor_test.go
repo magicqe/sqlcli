@@ -17,7 +17,7 @@ func (s *slowAI) Complete(context.Context, Request) (string, error) { return "fr
 func (s *slowAI) Name() string                                      { return "gpu" }
 func (s *slowAI) External() bool                                    { return false }
 func (s *slowAI) Warm(context.Context) error                        { return nil }
-func (s *slowAI) Ask(ctx context.Context, _, _ string) (string, error) {
+func (s *slowAI) Ask(ctx context.Context, _ Question) (string, error) {
 	close(s.started)
 	<-ctx.Done()
 	return "", ctx.Err()
@@ -31,13 +31,13 @@ func TestMonitor(t *testing.T) {
 	p := mon.Wrap(slow)
 
 	for range 2 { // the same schema is written to the log once
-		if out, err := p.Complete(WithLabel(context.Background(), "inline", ""), Request{Prefix: "select 1 ", Schema: "TABLE EMP (ID NUMBER)"}); out != "from dual" || err != nil {
+		if out, err := p.Complete(WithLabel(context.Background(), "inline", ""), Request{Prefix: "select 1 ", Schema: Schema{Shared: "TABLE EMP (ID NUMBER)"}}); out != "from dual" || err != nil {
 			t.Fatalf("complete: %q %v", out, err)
 		}
 	}
 	done := make(chan error)
 	go func() {
-		_, err := p.Ask(WithLabel(context.Background(), "generate", "top 10 interfaces"), "You write SQL.", "Request: top 10 interfaces")
+		_, err := p.Ask(WithLabel(context.Background(), "generate", "top 10 interfaces"), Question{Instructions: "You write SQL.", Text: "Request: top 10 interfaces"})
 		done <- err
 	}()
 	<-slow.started

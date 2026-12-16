@@ -115,10 +115,9 @@ func (o *Ollama) options() map[string]any {
 // Complete asks the model for the text between Prefix and Suffix.
 func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 	o.once.Do(func() { o.detect(ctx) })
-	prefix := r.Prefix
-	if r.Schema != "" {
-		prefix = commentBlock(r.Schema) + prefix
-	}
+	// the shared schema first: the same prompt start every time, so Ollama
+	// reuses what it already processed
+	prefix := commentBlock(r.Schema.Shared) + commentBlock(r.Schema.Extra) + r.Prefix
 	body := map[string]any{"model": o.model, "stream": false, "options": o.options()}
 	if o.keepAlive != "" {
 		body["keep_alive"] = o.keepAlive
@@ -153,13 +152,19 @@ func (o *Ollama) Complete(ctx context.Context, r Request) (string, error) {
 }
 
 // Ask sends a chat question (system instructions and the question).
-func (o *Ollama) Ask(ctx context.Context, system, question string) (string, error) {
+func (o *Ollama) Ask(ctx context.Context, q Question) (string, error) {
+	// the shared schema first, then the instructions: fixes and SQL share
+	// the prompt start, so Ollama reuses what it already processed
+	system := q.Instructions
+	if q.Schema.Shared != "" {
+		system = schemaHeader + q.Schema.Shared + "\n\n" + q.Instructions
+	}
 	o.once.Do(func() { o.detect(ctx) })
 	opt := o.options()
 	opt["temperature"], opt["num_predict"] = 0.1, 4096
 	delete(opt, "stop") // the FIM stops don't apply to chat
 	body := map[string]any{"model": o.model, "stream": false, "options": opt,
-		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": question}}}
+		"messages": []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": extraPart(q.Schema) + q.Text}}}
 	effort := o.efforts[1]
 	if isGenerate(ctx) {
 		effort = o.efforts[2]
@@ -243,6 +248,9 @@ func (o *Ollama) post(ctx context.Context, path string, body any) ([]byte, error
 
 // commentBlock writes the schema description as SQL comments above the code.
 func commentBlock(schema string) string {
+	if schema == "" {
+		return ""
+	}
 	var b strings.Builder
 	for _, l := range strings.Split(strings.TrimRight(schema, "\n"), "\n") {
 		b.WriteString("-- " + l + "\n")

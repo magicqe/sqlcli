@@ -10,23 +10,19 @@ import (
 const generateInstructions = `You write Oracle SQL and PL/SQL (Oracle 19c) from a request in words.
 Reply with only one ` + "```sql" + ` code block holding the statement(s); no explanation outside it.
 End each SQL statement with ";". For a PL/SQL block or unit, end it with "END;" and no "/" line.
-Use only the tables, columns and packages of the schema below; never invent names. Join through the foreign keys shown.
+Use only the tables, columns and packages of the schema; never invent names. Join through the foreign keys shown.
 When a query uses more than one table, give each table an alias and qualify every column with it (also in SELECT, GROUP BY and ORDER BY).
 Prefer standard Oracle syntax (FETCH FIRST n ROWS ONLY, ANSI joins). Keep it readable: one clause per line.`
 
 // Generate asks the model for SQL for a request. editorText is the SQL
 // panel's text around the cursor, for context ("" = none).
-func Generate(ctx context.Context, p Provider, request, editorText, schema string) (string, error) {
+func Generate(ctx context.Context, p Provider, request, editorText string, schema Schema) (string, error) {
 	ctx = context.WithValue(ctx, generateKey{}, true) // Claude answers at generate_effort
-	system := generateInstructions
-	if schema != "" {
-		system += "\n\nSchema:\n" + schema
-	}
 	q := "Request: " + strings.TrimSpace(request)
 	if t := strings.TrimSpace(editorText); t != "" {
 		q += "\n\nThe SQL panel already holds (for context only; don't repeat it):\n" + t
 	}
-	answer, err := p.Ask(ctx, system, q)
+	answer, err := p.Ask(ctx, Question{Schema: schema, Instructions: generateInstructions, Text: q})
 	if err != nil {
 		return "", err
 	}

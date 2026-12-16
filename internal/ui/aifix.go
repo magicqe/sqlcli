@@ -66,7 +66,7 @@ func (m *Model) aiFix() tea.Cmd {
 	m.setStatus(fmt.Sprintf("Asking AI %s to fix the statement... (%s: AI status, stop)", m.aiUse, m.keyLabel("ai_status")), false)
 	return func() tea.Msg {
 		defer cancel()
-		schema := ""
+		var schema ai.Schema
 		if sendMeta {
 			schema, _ = cache.Build(ctx, conn, stmt, "", maxTables)
 		}
