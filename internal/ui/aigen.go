@@ -18,9 +18,10 @@ import (
 // cursor (several comment lines in a row count as one), or else a question
 // on the bottom line. The AI writes the SQL with the matching tables'
 // columns and foreign keys as context; Oracle parses it (DBMS_SQL, without
-// running it) and a preview shows it with the result. Enter inserts it
-// below the comment, r inserts and runs it, c copies it, f asks the AI to
-// fix what Oracle rejected.
+// running it) and a preview shows it with the result. Enter inserts it in
+// the tab the request came from, on the line below the comment (after the
+// generated_comment tag line), r inserts and runs it, c copies it, f asks
+// the AI to fix what Oracle rejected.
 
 type genState struct {
 	request  string
@@ -28,6 +29,9 @@ type genState struct {
 	checked  bool   // Oracle parsed (some of) it
 	checkErr string // what Oracle said ("" = fine)
 	after    int    // insert below this line (the comment's last); -1 = at the cursor
+	tab      int    // the tab the request came from
+	profile  string // gpu, cpu, claude
+	model    string // the model that wrote it
 	top      int
 }
 
@@ -41,10 +45,11 @@ type aiGenMsg struct {
 }
 
 // commentRequest returns the request written as "--" comment lines around
-// row, and the last of those lines.
-func commentRequest(lines []string, row int) (string, int, bool) {
+// row, and the last of those lines. A generated_comment tag line (tag is
+// its template) ends the request: it isn't part of it.
+func commentRequest(lines []string, row int, tag string) (string, int, bool) {
 	isComment := func(r int) bool {
-		return r >= 0 && r < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[r]), "--")
+		return r >= 0 && r < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[r]), "--") && !isGenTag(lines[r], tag)
 	}
 	if !isComment(row) {
 		return "", -1, false
@@ -78,7 +83,7 @@ func (m *Model) aiGenerate() tea.Cmd {
 		m.setStatus("The AI is still busy with the previous request ("+m.keyLabel("ai_status")+": AI status, stop it)", true)
 		return nil
 	}
-	if req, last, ok := commentRequest(m.ed.Lines(), m.ed.CursorRow()); ok {
+	if req, last, ok := commentRequest(m.ed.Lines(), m.ed.CursorRow(), m.cfg.AI.GenComment); ok {
 		return m.startGenerate(req, last)
 	}
 	m.ask("Describe the SQL to write (or write it as a -- comment and press "+m.keyLabel("ai_generate")+"):", m.lastGenRequest, false, func(v string) tea.Cmd {
@@ -162,8 +167,17 @@ func (m *Model) aiGenerated(msg aiGenMsg) {
 		return
 	}
 	m.aiState = 1
-	m.gen = &genState{request: msg.request, code: msg.code, checked: msg.checked, checkErr: msg.checkErr, after: msg.after}
-	m.mode = modeAIGen
+	model := msg.profile
+	if m.aiProv != nil && m.aiProv.Name() == msg.profile {
+		for _, d := range ai.Details(m.aiProv) {
+			if d.Name == "Model" {
+				model = d.Value
+			}
+		}
+	}
+	m.gen = &genState{request: msg.request, code: msg.code, checked: msg.checked, checkErr: msg.checkErr, after: msg.after,
+		tab: m.id, profile: msg.profile, model: model} // m.id: onTab made the request's tab current
+	m.mode = modeAIGen // over the active tab; Enter goes to the request's tab
 	m.status = ""
 }
 
@@ -210,24 +224,101 @@ func (m *Model) updateAIGen(key string) tea.Cmd {
 	return nil
 }
 
-// insertGenerated puts the SQL below the comment it was asked for, or
-// below the cursor's line (at the cursor on an empty line); the cursor
-// goes to its start. One undo step.
+// insertGenerated puts the SQL into the tab the request came from (it
+// becomes the active tab): on the line below the request comment, found
+// again if the text changed meanwhile, or below the cursor's line (at the
+// cursor on an empty line) for a typed request. The generated_comment tag
+// line goes first. The cursor goes to the SQL's start. One undo step.
 func (m *Model) insertGenerated(g *genState) {
+	m.toTab(g.tab)
+	text := g.code
+	if tag := genTag(m.cfg.AI.GenComment, g.profile, g.model, time.Now()); tag != "" {
+		text = tag + "\n" + text
+	}
+	sqlRow := strings.Count(text, "\n") - strings.Count(g.code, "\n") // lines before the SQL
 	lines := m.ed.Lines()
-	row := g.after
-	if row < 0 || row >= len(lines) {
+	row := -1
+	if g.after >= 0 {
+		row = findRequest(lines, g.request, g.after, m.cfg.AI.GenComment)
+	}
+	if row < 0 {
 		row = m.ed.CursorRow()
 		if strings.TrimSpace(lines[row]) == "" { // an empty line: right here
 			m.ed.SetCursor(row, 0)
-			m.ed.InsertText(g.code)
-			m.ed.SetCursor(row, 0)
+			m.ed.InsertText(text)
+			m.ed.SetCursor(row+sqlRow, 0)
 			return
 		}
 	}
 	m.ed.SetCursor(row, len([]rune(lines[row])))
-	m.ed.InsertText("\n" + g.code)
-	m.ed.SetCursor(row+1, 0)
+	m.ed.InsertText("\n" + text)
+	m.ed.SetCursor(row+1+sqlRow, 0)
+}
+
+// toTab makes the tab with that id the active one (if it is still open).
+func (m *Model) toTab(id int) {
+	for i, t := range m.tabs {
+		if t.id == id && t != m.tab {
+			m.switchTab(i)
+		}
+	}
+	m.focusEditor()
+}
+
+// tabLabel names a tab for messages: "tab 2 (men)".
+func (m *Model) tabLabel(id int) string {
+	for i, t := range m.tabs {
+		if t.id == id {
+			if t.conn != nil {
+				return fmt.Sprintf("tab %d (%s)", i+1, t.conn.Name)
+			}
+			return fmt.Sprintf("tab %d", i+1)
+		}
+	}
+	return "a closed tab"
+}
+
+// findRequest finds the last line of the request comment: the block that
+// still reads request, nearest to the line it was on (after); -1 if gone.
+func findRequest(lines []string, request string, after int, tag string) int {
+	best := -1
+	for r := range lines {
+		if req, last, ok := commentRequest(lines, r, tag); ok && last == r && req == request {
+			if best < 0 || abs(r-after) < abs(best-after) {
+				best = r
+			}
+		}
+	}
+	return best
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// genTag is the generated_comment line with its placeholders filled in
+// ("" = no tag).
+func genTag(tmpl, profile, model string, now time.Time) string {
+	if strings.TrimSpace(tmpl) == "" {
+		return ""
+	}
+	return strings.NewReplacer("{model}", model, "{profile}", profile, "{date}", now.Format("2006-01-02 15:04")).Replace(strings.TrimSpace(tmpl))
+}
+
+// isGenTag reports a line written from the generated_comment template: it
+// starts with the template's fixed text (before the first placeholder).
+func isGenTag(line, tmpl string) bool {
+	fixed := strings.TrimSpace(tmpl)
+	if i := strings.Index(fixed, "{"); i >= 0 {
+		fixed = strings.TrimSpace(fixed[:i])
+	}
+	if len(fixed) < 6 { // "--" alone would match every comment
+		return false
+	}
+	return strings.HasPrefix(strings.TrimSpace(line), fixed)
 }
 
 func (m *Model) aiGenView() string {
@@ -252,6 +343,9 @@ func (m *Model) aiGenView() string {
 	where := "below the comment"
 	if g.after < 0 {
 		where = "at the cursor"
+	}
+	if g.tab != m.id { // the request came from another tab
+		where += " in " + m.tabLabel(g.tab)
 	}
 	hint := " " + hintKey.Render("Enter") + hintText.Render(" insert "+where+"  ") + hintKey.Render("r") + hintText.Render(" insert and run  ") +
 		hintKey.Render("c") + hintText.Render(" copy  ")
