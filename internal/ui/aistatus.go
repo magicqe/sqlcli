@@ -127,6 +127,13 @@ func (m *Model) updateAIStatus(key string) tea.Cmd {
 			m.aiSchema.Reset(m.conn.Name)
 			st.msg = "The schema of " + m.conn.Name + " is read again with the next request"
 		}
+	case "e", "E": // the AI_SKILL table: its rows in a new tab, or the script that creates it
+		if m.conn == nil {
+			st.msg = "No connection: the AI skills are in the connection's AI_SKILL table"
+			return nil
+		}
+		m.aiStat, m.mode = nil, modeNormal
+		return m.openAISkills()
 	}
 	return nil
 }
@@ -252,9 +259,9 @@ func (m *Model) aiStatusView() string {
 		case errText != "":
 			field("Skills", errStyle.Render("AI_SKILL: "+errText))
 		case !found:
-			field("Skills", treeDimStyle.Render("no AI_SKILL table (AI skills in the SQL panel creates it)"))
+			field("Skills", treeDimStyle.Render("no AI_SKILL table (e creates it)"))
 		default:
-			field("Skills", fmt.Sprintf("%d from AI_SKILL, %s characters (AI skills edits them)", n, groupDigits(chars)))
+			field("Skills", fmt.Sprintf("%d from AI_SKILL, %s characters (e edits them)", n, groupDigits(chars)))
 		}
 	}
 	last := "nothing yet"
@@ -328,6 +335,7 @@ func (m *Model) aiStatusView() string {
 	hint := " " + hintKey.Render("↑↓") + hintText.Render(" choose  ") + hintKey.Render("Enter") + hintText.Render(" what was sent  ") +
 		hintKey.Render("s") + hintText.Render(" stop it  ") +
 		hintKey.Render("S") + hintText.Render(" stop all  ") + hintKey.Render("r") + hintText.Render(" reread the schema  ") +
+		hintKey.Render("e") + hintText.Render(" edit skills  ") +
 		hintKey.Render("PgUp PgDn") + hintText.Render(" scroll  ") + hintKey.Render("Esc") + hintText.Render(" close")
 	if st.msg != "" {
 		hint = " " + st.msg + "   " + hint

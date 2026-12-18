@@ -635,7 +635,7 @@ was read from or written to the prompt cache), and the log file. Below are the r
 **recent** ones with their time, tokens (input → output) and result.
 Token counts are what the provider reports: Ollama's prompt and answer
 tokens, or Claude's `usage`, where the output includes Claude's thinking.
-**↑↓** choose a request,
+**e** opens `AI skills` (the AI_SKILL rows, or the script that creates the table), **↑↓** choose a request,
 **Enter** shows exactly what was sent — the instructions, the schema, the
 text before and after the cursor or the question — and the answer (Esc goes
 back), **s** stops waiting for a running one (a slow fix or SQL request, or
@@ -677,8 +677,10 @@ text panel, **i** adds a row, F9 commits); without the table it opens the
 Claude they cost the cache price after the first request; the notes of one
 kind go with that kind's requests only. Up to about 20,000 characters per
 kind are sent. They are read with the schema, again after any statement
-that names `AI_SKILL` (in that tab's session, so before the commit too),
-and with **r** on the AI status page, which also shows how many there are.
+that names `AI_SKILL` (in that tab's session, so before the commit too) or
+a rollback, and with **r** on the AI status page, which also shows how
+many there are; **e** there opens `AI skills` (the rows, or the script that
+creates the table).
 The `AI_SKILL` table itself isn't described to the AI as a table. For
 Claude the notes follow the metadata policy below, like the schema.
 

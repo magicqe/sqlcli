@@ -174,8 +174,13 @@ func TestAISkillsTable(t *testing.T) {
 	m.aiSchema = ai.NewSchemaCache()
 	first := m.tab
 
-	run(m, "AI skills") // no table yet: a new tab with the CREATE TABLE script
-	if m.tab == first || !strings.HasPrefix(m.ed.Text(), "-- AI skills:") || !strings.Contains(m.status, "No AI_SKILL table yet") {
+	m.aiSchema.Shared(ctx, m.conn, 1000)   // as the first AI request would
+	press(m, key(tea.KeyF8, tea.ModShift)) // the AI status page
+	if s := screen(m); !strings.Contains(s, "no AI_SKILL table (e creates it)") || !strings.Contains(s, "e edit skills") {
+		t.Fatalf("status page:\n%s", s)
+	}
+	press(m, key('e')) // no table yet: a new tab with the CREATE TABLE script
+	if m.mode != modeNormal || m.tab == first || !strings.HasPrefix(m.ed.Text(), "-- AI skills:") || !strings.Contains(m.status, "No AI_SKILL table yet") {
 		t.Fatalf("script tab: %q\n%s", m.status, m.ed.Text())
 	}
 	press(m, key(tea.KeyF7)) // run the script in the new tab (its own session)
@@ -197,9 +202,13 @@ func TestAISkillsTable(t *testing.T) {
 	if !strings.Contains(s.Extra, "## Speeds\nIN_SPEED is bits per second.") || strings.Contains(fix.Extra, "Speeds") || s.Shared != fix.Shared {
 		t.Fatalf("SQL skill: extra %q, fix extra %q", s.Extra, fix.Extra)
 	}
-	run(m, "rollback")
-
-	run(m, "AI skills") // the table exists now: a tab with its rows
+	run(m, "rollback") // the SQL skill is gone: the skills are read again
+	m.aiSchema.Shared(ctx, m.conn, 1000)
+	press(m, key(tea.KeyF8, tea.ModShift))
+	if s := screen(m); !strings.Contains(s, "Skills        1 from AI_SKILL") {
+		t.Fatalf("status page with the table:\n%s", s)
+	}
+	press(m, key('e')) // the table exists now: a tab with its rows
 	if !strings.Contains(m.ed.Text(), "select rowid, s.* from ai_skill s") || m.res.res == nil || len(m.res.res.Rows) != 1 ||
 		!strings.Contains(strings.Join(m.res.res.Columns, ","), "CONTENT") {
 		t.Fatalf("rows tab: %q %q %v", m.status, m.ed.Text(), m.res.err)

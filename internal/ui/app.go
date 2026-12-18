@@ -1446,6 +1446,9 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) (cmd tea.Cmd) {
 			err = m.conn.Commit()
 		} else {
 			err = m.conn.Rollback()
+			if m.aiSchema != nil { // uncommitted AI_SKILL rows are gone: read the skills again
+				m.aiSchema.Reset(m.conn.Name)
+			}
 		}
 		if r := m.res.res; r != nil && r.More { // commit/rollback closed the cursor
 			r.More = false
@@ -2847,7 +2850,7 @@ const helpText = `
              Shift-F6 preview: Enter replaces the statement, r replaces and runs it, c copies, Esc drops
              Shift-F7 preview (Oracle has parsed it): Enter inserts, r inserts and runs, f fixes, Esc drops
              Shift-F8 / AI status: requests waiting for an answer (s stops one, S all), recent ones (Enter: what was sent)
-             AI skills: notes for the AI in the connection's AI_SKILL table (a tab with its rows, or the CREATE script)
+             AI skills (or e on the AI status page): notes for the AI in the connection's AI_SKILL table
 
  A statement ends with ';', a blank line, or a '/' line; only the one the cursor is in runs.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.
@@ -3324,10 +3327,11 @@ func isIdentRune(s string) bool {
 
 // changesSchema reports whether any statement is DDL that can add, drop or
 // change objects or columns.
-// usesSkills reports a statement naming the AI_SKILL table.
+// usesSkills reports a statement naming the AI_SKILL table, or a rollback
+// (it may undo uncommitted AI_SKILL rows).
 func usesSkills(stmts []string) bool {
 	for _, s := range stmts {
-		if strings.Contains(strings.ToUpper(s), "AI_SKILL") {
+		if strings.Contains(strings.ToUpper(s), "AI_SKILL") || strings.EqualFold(db.FirstKeyword(s), "ROLLBACK") {
 			return true
 		}
 	}

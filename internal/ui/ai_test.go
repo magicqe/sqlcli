@@ -427,6 +427,10 @@ func TestAIStatusPage(t *testing.T) {
 		t.Fatalf("stopped detail:\n%s", s)
 	}
 	press(m, key(tea.KeyEscape))
+	press(m, key('e')) // no connection: say so, stay on the page
+	if m.mode != modeAIStatus || !strings.Contains(screen(m), "No connection: the AI skills are in the connection's AI_SKILL table") {
+		t.Fatalf("e without a connection:\n%s", screen(m))
+	}
 	press(m, key(tea.KeyEscape))
 	if m.mode != modeNormal {
 		t.Fatalf("esc: mode %v", m.mode)
