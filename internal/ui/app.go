@@ -2773,7 +2773,7 @@ const helpText = `
  F6          SQL history (SQLite)          ^D                     delete char
  Shift-F6    AI: fix the failed statement  ^Y                     delete line
  F7          run whole buffer as script    ^W / ^O                delete word right / left
- Shift-F7    AI: SQL for a -- comment      ^J                     delete to end of line
+ Shift-F7    AI: SQL for -- or /* */       ^J                     delete to end of line
  F8 / F9     rollback / commit             ^_ / ^^                undo / redo
  Shift-F8    AI status (stop requests)     ^K B / ^K K            mark block begin / end
  F10, ^K E   sessions (load / save)        ^K C / ^K M / ^K Y     copy / move / delete block

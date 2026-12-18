@@ -589,7 +589,8 @@ The key can be changed (`ai_fix` in `[keys]`).
 
 **Writing SQL (Shift-F7).** Write what you need as a comment —
 `-- the 5 customers with the highest total of their orders` (several `--`
-lines in a row count as one request) — and press Shift-F7 on it; elsewhere
+lines in a row count as one request, and so does a `/* … */` comment on
+lines of its own, on one line or several) — and press Shift-F7 on it; elsewhere
 Shift-F7 asks for the request on the bottom line. The AI gets the request,
 the SQL panel's text for context, and the schema: all object names, plus
 the columns (with their comments) and foreign keys of tables. When the

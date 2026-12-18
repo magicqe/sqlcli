@@ -5,6 +5,10 @@ All notable changes to sqlcli. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **AI SQL** (Shift-F7) also takes its request from a `/* … */` comment on lines of its own (one line or several, ` * ` line starts allowed); the SQL goes below the `*/`. An unclosed `/*` is reported.
+
 ## [0.2] - 2026-12-16
 
 ### Added

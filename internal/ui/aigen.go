@@ -45,13 +45,19 @@ type aiGenMsg struct {
 }
 
 // commentRequest returns the request written as "--" comment lines around
-// row, and the last of those lines. A generated_comment tag line (tag is
-// its template) ends the request: it isn't part of it.
+// row, or as a /* */ block comment on lines of its own that row is in, and
+// the last line of the comment. A generated_comment tag line (tag is its
+// template) ends a "--" request: it isn't part of it.
 func commentRequest(lines []string, row int, tag string) (string, int, bool) {
 	isComment := func(r int) bool {
 		return r >= 0 && r < len(lines) && strings.HasPrefix(strings.TrimSpace(lines[r]), "--") && !isGenTag(lines[r], tag)
 	}
 	if !isComment(row) {
+		if b, ok := blockAt(lines, row); ok && b.closed && b.alone {
+			if req := blockText(lines, b); req != "" {
+				return req, b.endRow, true
+			}
+		}
 		return "", -1, false
 	}
 	first, last := row, row
@@ -81,6 +87,10 @@ func (m *Model) aiGenerate() tea.Cmd {
 		return nil
 	case m.aiPending:
 		m.setStatus("The AI is still busy with the previous request ("+m.keyLabel("ai_status")+": AI status, stop it)", true)
+		return nil
+	}
+	if b, ok := blockAt(m.ed.Lines(), m.ed.CursorRow()); ok && !b.closed {
+		m.setStatus("The /* comment isn't closed: end it with */ and press "+m.keyLabel("ai_generate")+" again", true)
 		return nil
 	}
 	if req, last, ok := commentRequest(m.ed.Lines(), m.ed.CursorRow(), m.cfg.AI.GenComment); ok {
@@ -354,4 +364,132 @@ func (m *Model) aiGenView() string {
 	}
 	hint += hintKey.Render("Esc") + hintText.Render(" don't use")
 	return box(fmt.Sprintf("AI SQL (%s)", m.aiUse), strings.Join(lines[g.top:], "\n"), m.w, m.h-1, true) + "\n" + ansi.Truncate(hint, m.w, "")
+}
+
+// commentBlock is a /* */ comment: from (startRow, startCol) to the "*/"
+// at (endRow, endCol), or to the end of the text when not closed. alone:
+// nothing but blanks before it on its first line and after it on its last.
+type commentBlock struct {
+	startRow, startCol, endRow, endCol int
+	closed, alone                      bool
+}
+
+// blockComments finds the /* */ comments of the text, skipping strings
+// ('...', q'[...]', "...") and -- comments.
+func blockComments(lines []string) []commentBlock {
+	var out []commentBlock
+	const (
+		code = iota
+		str
+		qstr
+		ident
+		block
+	)
+	state := code
+	var qclose rune
+	var cur commentBlock
+	for r, l := range lines {
+		line := []rune(l)
+		for i := 0; i < len(line); i++ {
+			c := line[i]
+			next := rune(0)
+			if i+1 < len(line) {
+				next = line[i+1]
+			}
+			switch state {
+			case code:
+				switch {
+				case c == '-' && next == '-':
+					i = len(line) // the rest of the line
+				case c == '/' && next == '*':
+					state, cur = block, commentBlock{startRow: r, startCol: i}
+					i++
+				case (c == 'q' || c == 'Q') && next == '\'' && i+2 < len(line) && qStart(line, i):
+					qclose = map[rune]rune{'[': ']', '(': ')', '{': '}', '<': '>'}[line[i+2]]
+					if qclose == 0 {
+						qclose = line[i+2]
+					}
+					state = qstr
+					i += 2
+				case c == '\'':
+					state = str
+				case c == '"':
+					state = ident
+				}
+			case str:
+				if c == '\'' {
+					if next == '\'' {
+						i++
+					} else {
+						state = code
+					}
+				}
+			case qstr:
+				if c == qclose && next == '\'' {
+					state = code
+					i++
+				}
+			case ident:
+				if c == '"' {
+					state = code
+				}
+			case block:
+				if c == '*' && next == '/' {
+					cur.endRow, cur.endCol, cur.closed = r, i, true
+					out = append(out, cur)
+					state = code
+					i++
+				}
+			}
+		}
+	}
+	if state == block {
+		cur.endRow = len(lines) - 1
+		cur.endCol = len([]rune(lines[cur.endRow]))
+		out = append(out, cur)
+	}
+	for i := range out {
+		b := &out[i]
+		before := string([]rune(lines[b.startRow])[:b.startCol])
+		after := ""
+		if b.closed {
+			after = string([]rune(lines[b.endRow])[b.endCol+2:])
+		}
+		b.alone = strings.TrimSpace(before) == "" && strings.TrimSpace(after) == ""
+	}
+	return out
+}
+
+// blockAt is the /* */ comment that row is in.
+func blockAt(lines []string, row int) (commentBlock, bool) {
+	for _, b := range blockComments(lines) {
+		if row >= b.startRow && row <= b.endRow {
+			return b, true
+		}
+	}
+	return commentBlock{}, false
+}
+
+// blockText is a block comment's text in one line: the /* and */ removed,
+// and a leading "*" of each line (the " * text" style).
+func blockText(lines []string, b commentBlock) string {
+	var parts []string
+	for r := b.startRow; r <= b.endRow; r++ {
+		line := []rune(lines[r])
+		from, to := 0, len(line)
+		if r == b.endRow && b.closed {
+			to = b.endCol
+		}
+		if r == b.startRow {
+			from = b.startCol + 2
+		}
+		t := strings.TrimSpace(string(line[min(from, to):to]))
+		if r != b.startRow {
+			t = strings.TrimSpace(strings.TrimPrefix(t, "*"))
+		}
+		if t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, " ")
 }
