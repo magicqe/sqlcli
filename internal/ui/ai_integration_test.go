@@ -27,7 +27,7 @@ func TestUIAIWithOllama(t *testing.T) {
 	run(m, "create table sqlcli_test_ai_orders (order_id number primary key, customer_name varchar2(100), order_total number(12,2), ordered_at date)")
 
 	cache := ai.NewSchemaCache()
-	schema, err := cache.Build(ctx, m.conn, "select * from sqlcli_test_ai_orders where ", "", 30)
+	schema, err := cache.Build(ctx, m.conn, "INLINE", "select * from sqlcli_test_ai_orders where ", "", 30)
 	if err != nil || !strings.Contains(schema.Shared+schema.Extra, "TABLE SQLCLI_TEST_AI_ORDERS (ORDER_ID NUMBER NOT NULL, CUSTOMER_NAME VARCHAR2(100), ORDER_TOTAL NUMBER(12,2), ORDERED_AT DATE)") {
 		t.Fatalf("schema: %v\n%s", err, schema)
 	}
@@ -145,7 +145,7 @@ func TestAISchemaForRequest(t *testing.T) {
 	}
 	// the shared part is the same whatever the request or the editor text: one cache entry
 	other, _ := cache.BuildFor(ctx, m.conn, "customers by country", "select * from sqlcli_test_ai_traffic;", 1000)
-	inline, _ := cache.Build(ctx, m.conn, "select * from sqlcli_test_ai_device_int where ", "", 1000)
+	inline, _ := cache.Build(ctx, m.conn, "INLINE", "select * from sqlcli_test_ai_device_int where ", "", 1000)
 	if other.Shared != all || inline.Shared != all {
 		t.Fatal("the shared description should not depend on the request")
 	}
@@ -158,5 +158,50 @@ func TestAISchemaForRequest(t *testing.T) {
 	if !strings.Contains(few, "TABLE SQLCLI_TEST_AI_TRAFFIC (") || !strings.Contains(few, "TABLE SQLCLI_TEST_AI_DEVICE_INT (") ||
 		!strings.Contains(few, "foreign key INT_ID -> SQLCLI_TEST_AI_DEVICE_INT(INT_ID)") {
 		t.Fatalf("the matching tables should be described:\n%s", few)
+	}
+}
+
+// AI skills from the AI_SKILL table: the script AI skills offers creates
+// it; ALL skills join the shared schema, a kind's own go with its request;
+// a statement on AI_SKILL makes them be read again.
+func TestAISkillsTable(t *testing.T) {
+	m := newTestModel(t, false)
+	ctx := context.Background()
+	if _, found, _ := m.conn.AISkills(ctx); found {
+		t.Skip("the test schema has an AI_SKILL table: not touching it")
+	}
+	defer m.conn.Execute(ctx, "drop table ai_skill purge", 1)
+	m.aiSchema = ai.NewSchemaCache()
+	first := m.tab
+
+	run(m, "AI skills") // no table yet: a new tab with the CREATE TABLE script
+	if m.tab == first || !strings.HasPrefix(m.ed.Text(), "-- AI skills:") || !strings.Contains(m.status, "No AI_SKILL table yet") {
+		t.Fatalf("script tab: %q\n%s", m.status, m.ed.Text())
+	}
+	press(m, key(tea.KeyF7)) // run the script in the new tab (its own session)
+	if m.res.err != "" {
+		t.Fatalf("script: %s", m.res.err)
+	}
+	s, err := m.aiSchema.BuildFor(ctx, m.conn, "anything", "", 1000)
+	if err != nil || !strings.Contains(s.Shared, "## Example\nWrite here what the schema does not say") || strings.Contains(s.Shared, "TABLE AI_SKILL") {
+		t.Fatalf("shared: %v\n%s", err, s.Shared)
+	}
+	if n, chars, found, errText, read := m.aiSchema.Skills(m.conn.Name); n != 1 || chars < 100 || !found || errText != "" || !read {
+		t.Fatalf("skills: %d %d %v %q %v", n, chars, found, errText, read)
+	}
+
+	// a SQL-only skill, added with DML: read again (no DDL ran)
+	run(m, "insert into ai_skill (name, applies_to, content) values ('Speeds', 'SQL', 'IN_SPEED is bits per second.')")
+	s, _ = m.aiSchema.BuildFor(ctx, m.conn, "anything", "", 1000)
+	fix, _ := m.aiSchema.Build(ctx, m.conn, "FIX", "select 1 from dual", "", 1000)
+	if !strings.Contains(s.Extra, "## Speeds\nIN_SPEED is bits per second.") || strings.Contains(fix.Extra, "Speeds") || s.Shared != fix.Shared {
+		t.Fatalf("SQL skill: extra %q, fix extra %q", s.Extra, fix.Extra)
+	}
+	run(m, "rollback")
+
+	run(m, "AI skills") // the table exists now: a tab with its rows
+	if !strings.Contains(m.ed.Text(), "select rowid, s.* from ai_skill s") || m.res.res == nil || len(m.res.res.Rows) != 1 ||
+		!strings.Contains(strings.Join(m.res.res.Columns, ","), "CONTENT") {
+		t.Fatalf("rows tab: %q %q %v", m.status, m.ed.Text(), m.res.err)
 	}
 }

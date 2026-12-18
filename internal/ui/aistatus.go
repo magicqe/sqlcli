@@ -242,6 +242,21 @@ func (m *Model) aiStatusView() string {
 			field("Schema", m.conn.Name+": not read yet (read with the first request)")
 		}
 	}
+	switch {
+	case m.conn == nil:
+	default:
+		n, chars, found, errText, read := m.aiSchema.Skills(m.conn.Name)
+		switch {
+		case !read:
+			field("Skills", "not read yet (with the first request)")
+		case errText != "":
+			field("Skills", errStyle.Render("AI_SKILL: "+errText))
+		case !found:
+			field("Skills", treeDimStyle.Render("no AI_SKILL table (AI skills in the SQL panel creates it)"))
+		default:
+			field("Skills", fmt.Sprintf("%d from AI_SKILL, %s characters (AI skills edits them)", n, groupDigits(chars)))
+		}
+	}
 	last := "nothing yet"
 	for _, c := range append(m.aiMon.Running(), m.aiMon.Recent()...) {
 		if v := schemaPart(c); v != "" {

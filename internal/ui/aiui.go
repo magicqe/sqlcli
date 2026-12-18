@@ -163,7 +163,7 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 		defer cancel()
 		var schema ai.Schema
 		if sendMeta {
-			schema, _ = cache.Build(ctx, conn, stmt, word, maxTables) // without it the model still completes
+			schema, _ = cache.Build(ctx, conn, "INLINE", stmt, word, maxTables) // without it the model still completes
 		}
 		out, err := prov.Complete(ctx, ai.Request{Prefix: prefix, Suffix: suffix, Schema: schema})
 		return aiSuggestMsg{seq: seq, tab: tab, text: ai.Trim(out, prefix, suffix), snapshot: text, err: err}
@@ -244,10 +244,10 @@ func aiCommand(stmt string) (string, error) {
 		return "", nil
 	}
 	switch use := strings.ToLower(f[1]); use {
-	case "gpu", "cpu", "claude", "off", "status":
+	case "gpu", "cpu", "claude", "off", "status", "skills":
 		return use, nil
 	}
-	return "", fmt.Errorf("usage: AI gpu|cpu|claude|off|status")
+	return "", fmt.Errorf("usage: AI gpu|cpu|claude|off|status|skills")
 }
 
 // runAICommand shows (AI) or switches (AI gpu|cpu|claude|off) the profile.
@@ -259,6 +259,9 @@ func (m *Model) runAICommand(stmt string) tea.Cmd {
 	}
 	if use == "status" {
 		return m.openAIStatus()
+	}
+	if use == "skills" {
+		return m.openAISkills()
 	}
 	if use == "" {
 		now := m.aiUse
@@ -391,3 +394,66 @@ func cutComment(s string) string {
 	}
 	return s
 }
+
+// ---- AI skills: the AI_SKILL table ----
+
+type aiSkillsMsg struct {
+	tab   int
+	found bool
+	err   error
+}
+
+// openAISkills opens a new tab with the AI_SKILL rows (editable: the
+// content opens in the text panel), or with the CREATE TABLE script when
+// the schema has no such table yet (not run: DDL commits).
+func (m *Model) openAISkills() tea.Cmd {
+	if m.conn == nil {
+		m.setStatus("Not connected: the AI skills are in the connection's AI_SKILL table", true)
+		return nil
+	}
+	conn, id := m.conn, m.id
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, found, err := conn.AISkills(ctx)
+		return aiSkillsMsg{tab: id, found: found, err: err}
+	}
+}
+
+// aiSkillsQuery shows the skills with ROWID, so they can be edited.
+const aiSkillsQuery = `select rowid, s.* from ai_skill s order by s.sort_order, s.name;`
+
+func (m *Model) aiSkillsRead(msg aiSkillsMsg) tea.Cmd {
+	if msg.found {
+		cmd := m.openQueryTab(aiSkillsQuery)
+		m.connectNote = "AI skills: u or Enter edits a value (the content opens in the text panel), i adds a row, F9 commits"
+		return cmd
+	}
+	if msg.err != nil {
+		m.setStatus("AI skills: "+firstLine(db.CleanError(msg.err)), true)
+		return nil
+	}
+	cmd := m.openTab()
+	m.ed.SetText(aiSkillsScript)
+	m.ed.SetCursor(0, 0)
+	m.connectNote = "No AI_SKILL table yet: F7 runs this script to create it (the INSERT is an example)"
+	return cmd
+}
+
+// aiSkillsScript creates the AI_SKILL table.
+var aiSkillsScript = `-- AI skills: notes the AI gets with every request on this connection
+-- (what the tables mean, joins without foreign keys, units, examples).
+-- applies_to: ALL (every request), SQL (Shift-F7), FIX (Shift-F6), INLINE.
+` + db.AISkillTable + `;
+
+comment on table ai_skill is 'Notes for the sqlcli AI: what the tables mean, joins, units, examples';
+
+insert into ai_skill (name, content) values ('Example',
+'Write here what the schema does not say: what the tables are for,
+how to join tables that have no foreign key, units of columns,
+and example queries for common questions.');
+
+commit;
+
+` + strings.TrimSuffix(aiSkillsQuery, ";") + `;
+`

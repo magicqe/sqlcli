@@ -655,6 +655,33 @@ or `stopped`.
 The log can grow quickly with inline suggestions on; empty (the default)
 writes nothing.
 
+**AI skills (the AI_SKILL table).** Notes that the schema can't give the
+AI — what the tables are for, how to join tables without a foreign key,
+units ("IN_SPEED is bits per second"), what words mean ("an interface is a
+row of DEVICE_INT"), example queries — go into an `AI_SKILL` table in the
+connection's schema (a synonym to a shared one works too). Each connection
+therefore has its own. `AI skills` in the SQL panel opens a new tab with
+its rows (editable: **u** or **Enter** on a value, the content opens in the
+text panel, **i** adds a row, F9 commits); without the table it opens the
+`CREATE TABLE` script instead, with an example row — F7 runs it. Columns:
+
+| Column | Meaning |
+|---|---|
+| `name` | a title, sent as `## name` above the text |
+| `applies_to` | `ALL` (every request), `SQL` (Shift-F7), `FIX` (Shift-F6) or `INLINE` |
+| `enabled` | `Y` / `N` |
+| `sort_order` | order of the notes (then by name) |
+| `content` | the text (CLOB) |
+
+`ALL` notes are sent right after the schema, in the cached part, so with
+Claude they cost the cache price after the first request; the notes of one
+kind go with that kind's requests only. Up to about 20,000 characters per
+kind are sent. They are read with the schema, again after any statement
+that names `AI_SKILL` (in that tab's session, so before the commit too),
+and with **r** on the AI status page, which also shows how many there are.
+The `AI_SKILL` table itself isn't described to the AI as a table. For
+Claude the notes follow the metadata policy below, like the schema.
+
 **Schema caching.** Every request on a connection — inline completion, a
 fix, a SQL request — starts with the same schema text: the connection's
 description, built once (sorted; read again after DDL or with `r` on the

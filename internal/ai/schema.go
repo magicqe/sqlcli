@@ -28,6 +28,9 @@ type connSchema struct {
 	fks      map[string][]string          // table -> its foreign keys
 	desc     map[string]string            // table -> its description (built once)
 	shared   map[int]*sharedDesc          // max_tables -> the connection's shared description
+	skills   []db.AISkill                 // the enabled rows of AI_SKILL
+	skillsOK bool                         // the AI_SKILL table exists
+	skillErr string                       // reading it failed
 }
 
 func NewSchemaCache() *SchemaCache { return &SchemaCache{conns: map[string]*connSchema{}} }
@@ -50,11 +53,23 @@ func (s *SchemaCache) get(ctx context.Context, conn *db.Conn) (*connSchema, erro
 	if err != nil {
 		return nil, err
 	}
-	cs = &connSchema{objects: objs, cols: map[string][]db.SchemaColumn{}, desc: map[string]string{}, shared: map[int]*sharedDesc{}}
+	cs = &connSchema{cols: map[string][]db.SchemaColumn{}, desc: map[string]string{}, shared: map[int]*sharedDesc{}}
+	for _, o := range objs {
+		if o.Name != skillTable { // the skills are sent as skills, not as a table
+			cs.objects = append(cs.objects, o)
+		}
+	}
 	if cols, err := conn.SchemaColumns(ctx); err == nil {
 		for _, c := range cols {
-			cs.cols[c.Table] = append(cs.cols[c.Table], c)
+			if c.Table != skillTable {
+				cs.cols[c.Table] = append(cs.cols[c.Table], c)
+			}
 		}
+	}
+	var serr error
+	cs.skills, cs.skillsOK, serr = conn.AISkills(ctx)
+	if serr != nil {
+		cs.skillErr = firstLine(serr.Error())
 	}
 	cs.comments, _ = conn.SchemaComments(ctx)
 	cs.fks, _ = conn.SchemaForeignKeys(ctx)
@@ -186,6 +201,9 @@ func (s *SchemaCache) shared(cs *connSchema, max int) *sharedDesc {
 	list("Tables", tables)
 	list("Views", views)
 	list("Code", code)
+	if sk := skillText(cs.skills, "ALL", maxSkillChars); sk != "" {
+		b.WriteString("\n" + sk)
+	}
 	sd.text = b.String()
 	s.mu.Lock()
 	cs.shared[max] = sd
@@ -195,9 +213,12 @@ func (s *SchemaCache) shared(cs *connSchema, max int) *sharedDesc {
 
 // split is the schema for a request: the shared description, and the
 // picked tables it lacks (within maxExtraChars).
-func (s *SchemaCache) split(cs *connSchema, kinds map[string]string, pick []string, max int) Schema {
+func (s *SchemaCache) split(cs *connSchema, kinds map[string]string, pick []string, max int, kind string) Schema {
 	sd := s.shared(cs, max)
 	var b strings.Builder
+	if sk := skillText(cs.skills, kind, maxSkillChars); sk != "" { // this kind's skills: not in the cached part
+		b.WriteString(sk + "\n")
+	}
 	for _, t := range pick {
 		if sd.in[t] {
 			continue
@@ -214,7 +235,7 @@ func (s *SchemaCache) split(cs *connSchema, kinds map[string]string, pick []stri
 // Build is the schema for inline completion and fixes: the shared
 // description, plus the tables the statement uses and those the word
 // being typed starts that it lacks.
-func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word string, max int) (Schema, error) {
+func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, kind, stmt, word string, max int) (Schema, error) {
 	cs, err := s.get(ctx, conn)
 	if err != nil {
 		return Schema{}, err
@@ -238,7 +259,7 @@ func (s *SchemaCache) Build(ctx context.Context, conn *db.Conn, stmt, word strin
 			}
 		}
 	}
-	return s.split(cs, kinds, pick, max), nil
+	return s.split(cs, kinds, pick, max, kind), nil
 }
 
 // kinds maps the tables and views to "TABLE" / "VIEW" and lists them sorted.
@@ -288,7 +309,7 @@ func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, edit
 		for _, t := range names {
 			add(t)
 		}
-		return s.split(cs, kinds, pick, max), nil
+		return s.split(cs, kinds, pick, max, "SQL"), nil
 	}
 	words := requestWords(request)
 	scores := map[string][]int{} // table -> score per word
@@ -359,7 +380,7 @@ func (s *SchemaCache) BuildFor(ctx context.Context, conn *db.Conn, request, edit
 	for _, t := range rest {
 		add(t)
 	}
-	return s.split(cs, kinds, pick, max), nil
+	return s.split(cs, kinds, pick, max, "SQL"), nil
 }
 
 // fkTarget is the table of a foreign key "COLS -> TABLE(COLS)".
@@ -463,4 +484,49 @@ func (s *SchemaCache) Cached(conn string) (int, bool) {
 		return 0, false
 	}
 	return len(cs.cols), true
+}
+
+// skillTable is the table the skills are read from.
+const skillTable = "AI_SKILL"
+
+// maxSkillChars caps the skills of one kind (about 5,000 tokens).
+const maxSkillChars = 20000
+
+// skillText writes the skills that apply to kind (ALL, SQL, FIX, INLINE),
+// in their order, within max characters; "" = none.
+func skillText(skills []db.AISkill, kind string, max int) string {
+	var b strings.Builder
+	for _, sk := range skills {
+		if sk.AppliesTo != kind || strings.TrimSpace(sk.Content) == "" {
+			continue
+		}
+		part := "## " + sk.Name + "\n" + strings.TrimSpace(strings.ReplaceAll(sk.Content, "\r\n", "\n")) + "\n"
+		if b.Len()+len(part) > max {
+			break
+		}
+		b.WriteString(part)
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	head := "Notes from the AI_SKILL table (written by the users of this schema; follow them):\n"
+	if kind != "ALL" {
+		head = "More notes from the AI_SKILL table for this kind of request:\n"
+	}
+	return head + b.String()
+}
+
+// Skills reports a connection's skills once its schema is read: how many
+// rows, how many characters, whether the table exists, and a read error.
+func (s *SchemaCache) Skills(conn string) (n, chars int, found bool, errText string, read bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs := s.conns[conn]
+	if cs == nil {
+		return 0, 0, false, "", false
+	}
+	for _, sk := range cs.skills {
+		chars += len([]rune(sk.Content))
+	}
+	return len(cs.skills), chars, cs.skillsOK, cs.skillErr, true
 }

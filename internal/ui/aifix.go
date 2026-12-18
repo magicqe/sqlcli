@@ -68,7 +68,7 @@ func (m *Model) aiFix() tea.Cmd {
 		defer cancel()
 		var schema ai.Schema
 		if sendMeta {
-			schema, _ = cache.Build(ctx, conn, stmt, "", maxTables)
+			schema, _ = cache.Build(ctx, conn, "FIX", stmt, "", maxTables)
 		}
 		code, why, err := ai.Fix(ctx, prov, stmt, errText, schema)
 		return aiFixMsg{tab: id, stmt: stmt, errText: errText, code: code, why: why, profile: prov.Name(), err: err}

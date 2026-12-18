@@ -386,6 +386,7 @@ type connectedMsg struct {
 type execDoneMsg struct {
 	tab      int
 	ddl      bool // a statement changed the schema (reload completion data)
+	skills   bool // a statement used the AI_SKILL table (read the AI skills again)
 	last     *db.Result
 	messages []string
 	output   []string // DBMS_OUTPUT of all statements
@@ -548,7 +549,7 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 	many := len(steps) > 1
 	return tea.Batch(tick(), func() tea.Msg {
 		defer cancel()
-		out := execDoneMsg{tab: id, ddl: changesSchema(sqlTexts)}
+		out := execDoneMsg{tab: id, ddl: changesSchema(sqlTexts), skills: usesSkills(sqlTexts)}
 		start := time.Now()
 		label := func(i int, msg string) string {
 			if many {
@@ -597,8 +598,8 @@ func (m *Model) runSteps(steps []script.Step) tea.Cmd {
 						now = "off"
 					}
 					out.messages = append(out.messages, label(i, "AI profile: "+now+" (AI gpu|cpu|claude|off switches)"))
-				case use == "status":
-					out.aiUse = use // the page opens when the run ends
+				case use == "status", use == "skills":
+					out.aiUse = use // the page / the tab opens when the run ends
 				default:
 					out.aiUse = use
 					out.messages = append(out.messages, label(i, "AI profile: "+use))
@@ -989,6 +990,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case aiFixMsg:
 		return m, m.onTab(msg.tab, func() tea.Cmd { m.aiFixed(msg); return nil })
 
+	case aiSkillsMsg: // opens a new tab: from the tab that asked, which stays behind it
+		if t := m.findTab(msg.tab); t != nil {
+			m.tab = t
+			return m, m.aiSkillsRead(msg)
+		}
+		return m, nil
+
 	case aiStatusTickMsg:
 		return m, m.aiStatusTicked()
 
@@ -1133,12 +1141,20 @@ func (m *Model) execDone(msg execDoneMsg) (cmd tea.Cmd) {
 			m.status += "   " + m.keyLabel("ai_fix") + ": fix with AI"
 		}
 	}()
-	if msg.aiUse == "status" { // AI status in a script
-		aiCmd := m.openAIStatus()
+	if msg.aiUse == "status" || msg.aiUse == "skills" { // AI status / AI skills in a script
+		var aiCmd tea.Cmd
+		if msg.aiUse == "skills" {
+			aiCmd = m.openAISkills()
+		} else {
+			aiCmd = m.openAIStatus()
+		}
 		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
 	} else if msg.aiUse != "" { // the AI command switched the profile
 		aiCmd := m.setAI(msg.aiUse)
 		defer func() { cmd = tea.Batch(cmd, aiCmd) }()
+	}
+	if msg.skills && !msg.ddl && m.aiSchema != nil && m.conn != nil { // AI_SKILL rows changed: read them again
+		m.aiSchema.Reset(m.conn.Name)
 	}
 	if msg.ddl && msg.err == nil { // new or changed objects: reload completion data
 		if m.aiSchema != nil && m.conn != nil {
@@ -2831,6 +2847,7 @@ const helpText = `
              Shift-F6 preview: Enter replaces the statement, r replaces and runs it, c copies, Esc drops
              Shift-F7 preview (Oracle has parsed it): Enter inserts, r inserts and runs, f fixes, Esc drops
              Shift-F8 / AI status: requests waiting for an answer (s stops one, S all), recent ones (Enter: what was sent)
+             AI skills: notes for the AI in the connection's AI_SKILL table (a tab with its rows, or the CREATE script)
 
  A statement ends with ';', a blank line, or a '/' line; only the one the cursor is in runs.
  PL/SQL blocks (BEGIN/DECLARE/CREATE PROCEDURE ...) must end with a '/' line.
@@ -3307,6 +3324,16 @@ func isIdentRune(s string) bool {
 
 // changesSchema reports whether any statement is DDL that can add, drop or
 // change objects or columns.
+// usesSkills reports a statement naming the AI_SKILL table.
+func usesSkills(stmts []string) bool {
+	for _, s := range stmts {
+		if strings.Contains(strings.ToUpper(s), "AI_SKILL") {
+			return true
+		}
+	}
+	return false
+}
+
 func changesSchema(stmts []string) bool {
 	for _, s := range stmts {
 		switch db.FirstKeyword(s) {
