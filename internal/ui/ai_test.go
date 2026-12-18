@@ -332,6 +332,39 @@ func TestAINotInComments(t *testing.T) {
 			t.Errorf("cutComment(%q) = %q, want %q", c[0], got, c[1])
 		}
 	}
+	// writingComment: a stray quote above doesn't hide a block comment; a
+	// line holding only a comment counts up to its end
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"prompt It's done\n/* get top 10\ninterfaces by speed", true},
+		{"select 'abc from dual;\n/* get top 10\n * interfaces", true},
+		{"/* top 10 interfaces */", true},
+		{"select 1 /* note */", false}, // a closed comment after code: back in the SQL
+		{"/* top 10 */\nselect", false},
+		{"/* a\nb */ select", false},
+		{"-- not /* a block\nselect", false},
+		{"select *\n  from emp\n where ", false},
+		{"/* top 10 */\n", false}, // an empty line below a comment: SQL goes here
+	} {
+		lines := strings.Split(c.text, "\n")
+		row := len(lines) - 1
+		if got := writingComment(lines, row, len([]rune(lines[row]))); got != c.want {
+			t.Errorf("writingComment(%q) = %v", c.text, got)
+		}
+	}
+	m4, f4 := aiModel("from dual")
+	m4.ed.SetText("prompt It's done\n/* get top 10")
+	m4.ed.SetCursor(1, 13)
+	press(m4, key(tea.KeyEnter))
+	for _, r := range "interfaces by speed" {
+		typeText(m4, string(r))
+	}
+	if len(f4.reqs) != 0 {
+		t.Fatalf("a multi-line block comment below a stray quote: %d request(s)", len(f4.reqs))
+	}
+
 	// a stray quote earlier in the panel doesn't hide a -- on the current line
 	m3, f3 := aiModel("from dual")
 	m3.ed.SetText("prompt It's done\nselect 1 from dual;\n-- top 10 interfaces by")

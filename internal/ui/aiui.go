@@ -122,9 +122,7 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 	if strings.TrimSpace(string(cur[col:])) != "" {
 		return nil // only at the end of a line: no suggestions inside text
 	}
-	if !m.cfg.AI.InComments && (inComment(lines, row, col) || inComment(lines[row:row+1], 0, col)) {
-		// the second check reads the line alone: a stray quote earlier in
-		// the panel (prompt It's done) can't hide a -- on this line
+	if !m.cfg.AI.InComments && writingComment(lines, row, col) {
 		return nil // writing a comment (or a Shift-F7 request): no suggestions
 	}
 	before := strings.Join(lines[:row], "\n")
@@ -457,3 +455,44 @@ commit;
 
 ` + strings.TrimSuffix(aiSkillsQuery, ";") + `;
 `
+
+// writingComment reports a cursor in a comment, by several checks, so a
+// stray quote earlier in the panel (prompt It's done, an unfinished
+// string) can't hide one: the scan from the top; the current line alone
+// (a --); an open /* before the cursor (a plain search, blind to quotes);
+// and a line holding only comments (F5's view, e.g. just after a */).
+func writingComment(lines []string, row, col int) bool {
+	if inComment(lines, row, col) || inComment(lines[row:row+1], 0, col) || openBlockBefore(lines, row, col) {
+		return true
+	}
+	if strings.TrimSpace(lines[row]) == "" {
+		return false
+	}
+	_, _, ok := db.RunCursor(strings.Join(lines, "\n"), row, col)
+	return !ok
+}
+
+// openBlockBefore reports a /* before the cursor with no */ after it. A
+// /* after -- on its line doesn't count.
+func openBlockBefore(lines []string, row, col int) bool {
+	for r := row; r >= 0; r-- {
+		line := []rune(lines[r])
+		if r == row {
+			line = line[:min(col, len(line))]
+		}
+		s := string(line)
+		if i := strings.Index(s, "--"); i >= 0 {
+			if j := strings.Index(s, "/*"); j < 0 || j > i {
+				s = s[:i] // the rest of the line is a -- comment
+			}
+		}
+		open, closed := strings.LastIndex(s, "/*"), strings.LastIndex(s, "*/")
+		switch {
+		case open >= 0 && open > closed:
+			return true
+		case closed >= 0:
+			return false
+		}
+	}
+	return false
+}
