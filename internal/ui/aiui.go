@@ -122,6 +122,12 @@ func (m *Model) aiTick(msg aiTickMsg) tea.Cmd {
 	if strings.TrimSpace(string(cur[col:])) != "" {
 		return nil // only at the end of a line: no suggestions inside text
 	}
+	switch code := hasCode(lines); {
+	case strings.TrimSpace(strings.Join(lines, "")) == "":
+		return nil // an empty panel: nothing to complete
+	case !code && !m.cfg.AI.InComments:
+		return nil // only comments (e.g. a Shift-F7 request): no SQL to complete yet
+	}
 	if !m.cfg.AI.InComments && writingComment(lines, row, col) {
 		return nil // writing a comment (or a Shift-F7 request): no suggestions
 	}
@@ -492,6 +498,37 @@ func openBlockBefore(lines []string, row, col int) bool {
 			return true
 		case closed >= 0:
 			return false
+		}
+	}
+	return false
+}
+
+// hasCode reports text outside comments: anything but blanks, -- and
+// /* */ comments (strings count as code).
+func hasCode(lines []string) bool {
+	inBlock := false
+	for _, l := range lines {
+		line := []rune(l)
+		for i := 0; i < len(line); i++ {
+			c := line[i]
+			next := rune(0)
+			if i+1 < len(line) {
+				next = line[i+1]
+			}
+			switch {
+			case inBlock:
+				if c == '*' && next == '/' {
+					inBlock = false
+					i++
+				}
+			case c == '/' && next == '*':
+				inBlock = true
+				i++
+			case c == '-' && next == '-':
+				i = len(line)
+			case c != ' ' && c != '\t' && c != '\r':
+				return true
+			}
 		}
 	}
 	return false

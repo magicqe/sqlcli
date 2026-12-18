@@ -7,6 +7,7 @@ All notable changes to sqlcli. The format follows
 
 ### Added
 
+- No inline AI suggestions while the SQL panel is empty or holds only comments (with `in_comments = true` a comments-only panel still gets them).
 - `in_comments = false` also holds inside a multi-line `/* … */` comment below a stray quote (e.g. `prompt It's done`), and right after the `*/` of a line holding only a comment.
 - **AI skills**: notes for the AI (table meanings, joins, units, examples) in an `AI_SKILL` table in each connection's schema; `ALL` notes go into the cached schema part, `SQL` / `FIX` / `INLINE` notes with those requests only. `AI skills` (or `e` on the AI status page) opens a tab with the rows, or the `CREATE TABLE` script when there is no table; the AI status page counts them. Read again after a statement naming `AI_SKILL` or a rollback.
 - **AI SQL** (Shift-F7) also takes its request from a `/* … */` comment on lines of its own (one line or several, ` * ` line starts allowed); the SQL goes below the `*/`. An unclosed `/*` is reported.

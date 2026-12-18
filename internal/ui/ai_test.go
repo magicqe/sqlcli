@@ -354,6 +354,43 @@ func TestAINotInComments(t *testing.T) {
 			t.Errorf("writingComment(%q) = %v", c.text, got)
 		}
 	}
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"", false}, {"  \n\t", false}, {"-- top 10\n", false}, {"/* top\n10 */\n-- x\n", false},
+		{"/* x */ select", true}, {"-- x\ns", true}, {"'--'", true},
+	} {
+		if got := hasCode(strings.Split(c.text, "\n")); got != c.want {
+			t.Errorf("hasCode(%q) = %v", c.text, got)
+		}
+	}
+	// a panel with only comments or blanks: no suggestions (the line below a
+	// Shift-F7 request comment included); in_comments = true allows them
+	// after comments, an empty panel never gets any
+	m5, f5 := aiModel("select * from mrtg_log")
+	m5.ed.SetText("/* get top 10 interfaces */")
+	m5.ed.SetCursor(0, 27)
+	press(m5, key(tea.KeyEnter))
+	typeText(m5, " ")
+	m5.ed.SetText("")
+	typeText(m5, " ")
+	if len(f5.reqs) != 0 {
+		t.Fatalf("empty or comments-only panel: %d request(s)", len(f5.reqs))
+	}
+	m5.cfg.AI.InComments = true
+	m5.ed.SetText("-- top 10\n")
+	m5.ed.SetCursor(1, 0)
+	typeText(m5, " ")
+	if len(f5.reqs) != 1 {
+		t.Fatalf("in_comments = true: %d request(s)", len(f5.reqs))
+	}
+	m5.ed.SetText("")
+	typeText(m5, " ")
+	if len(f5.reqs) != 1 {
+		t.Fatalf("an empty panel with in_comments = true: %d request(s)", len(f5.reqs))
+	}
+
 	m4, f4 := aiModel("from dual")
 	m4.ed.SetText("prompt It's done\n/* get top 10")
 	m4.ed.SetCursor(1, 13)
@@ -375,8 +412,8 @@ func TestAINotInComments(t *testing.T) {
 	}
 
 	m2, f2 := aiModel("-- with the speed in bits")
-	m2.ed.SetText("-- top 10 interfaces")
-	m2.ed.SetCursor(0, 20)
+	m2.ed.SetText("select 1 from dual;\n-- top 10 interfaces")
+	m2.ed.SetCursor(1, 20)
 	press(m2, key(tea.KeyEnter)) // the next line: not a comment, but the model writes one
 	if len(f2.reqs) != 1 || m2.ed.Ghost() != "" {
 		t.Fatalf("a comment suggestion should be dropped: %d request(s), ghost %q", len(f2.reqs), m2.ed.Ghost())
